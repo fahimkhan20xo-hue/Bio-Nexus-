@@ -32,7 +32,7 @@
 6. Cleanup of old rows runs every 6 hours by an alarm; a short window of stale rows is harmless.
 
 ## Test report
-Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **82 tests, 82 passed, 0 failed** (54 for Phase 3A, 28 for Phase 3B step 1, after the audit fixes; see AUDIT_RESPONSE.md).
+Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **96 tests, 96 passed, 0 failed** (54 for Phase 3A, 42 for Phase 3B, after the audit and the first evaluation; see AUDIT_RESPONSE.md and FIRST_EVAL_FINDINGS.md).
 On real Cloudflare (run by the owner): the staging deployment checks, **22/22 passed**.
 Then the deployment smoke script against a local server running the same code: **staging 22/22, production 18/18.**
 

@@ -6,6 +6,7 @@ import { shortHash, signToken, verifyToken } from './token.js';
 import { checkReplayHeaders, validateAsk, validateEval, validateKeys, validateRegister } from './validate.js';
 import { buildMessages, PROMPT_VERSION } from './prompt.js';
 import { runChat } from './ai.js';
+import { VARIANTS } from './models.js';
 
 export const API_VERSION = '3A.1';
 
@@ -195,6 +196,7 @@ async function evalRun(ctx) {
   }
   const body = validateEval(await readJsonLimited(request, cfg.maxBodyAsk));
   if (!cfg.evalModels.includes(body.model)) throw new ApiError(400, 'model_not_allowed', 'That model is not on the evaluation list.');
+  if (!Object.prototype.hasOwnProperty.call(VARIANTS, body.variant)) throw new ApiError(400, 'variant_not_allowed', 'That request variant is not allowed.');
   if (!env.AI || typeof env.AI.run !== 'function') throw new ApiError(503, 'ai_unavailable', 'The AI binding is not configured.');
   const ipHash = await ipHashOf(request, env);
   const gate = await callQuota(env, cfg, (q) => q.ipGate({ ipHash, now, cfg: storeConfig(cfg) }));
@@ -208,11 +210,12 @@ async function evalRun(ctx) {
   let result;
   try {
     result = await runChat(env, body.model, buildMessages({ question: body.question, lang: body.lang }), {
-      maxTokens: cfg.maxAnswerTokens,
-      timeoutMs: cfg.aiTimeoutMs,
+      variant: body.variant,
+      maxTokens: body.variant === 'base' ? cfg.maxAnswerTokens : undefined,
+      timeoutMs: body.variant === 'base' ? cfg.aiTimeoutMs : cfg.probeTimeoutMs,
     });
   } catch (e) {
-    logEvent({ evt: 'model_error', level: 'error', detail: String((e && e.message) || e) });
+    logEvent({ evt: 'model_error', level: 'error', rid, model: body.model, variant: body.variant, detail: String((e && e.message) || e) });
     // A call that started may still run (and be billed) even if we gave up waiting: charge it as uncertain.
     // Only a call that provably never started is given back.
     const mayHaveRun = !(e && e.modelMayHaveRun === false);
@@ -226,7 +229,8 @@ async function evalRun(ctx) {
         cfg: storeConfig(cfg),
       }),
     ).catch(() => {}); // if even this fails, the reservation expires and is counted as used
-    throw new ApiError(502, 'model_error', 'The model did not return a usable answer.');
+    // this route needs the secret evaluation key, so it may show the reason (the public route never will)
+    throw new ApiError(502, 'model_error', 'The model did not return a usable answer.', { detail: String((e && e.message) || e) });
   }
   // charge what was really used; if this call fails the reservation expires and is counted as used (fail safe)
   await callQuota(env, cfg, (q) =>
@@ -236,6 +240,9 @@ async function evalRun(ctx) {
     {
       model: body.model,
       promptVersion: PROMPT_VERSION,
+      variant: body.variant,
+      outcome: result.outcome,
+      diag: { ...result.meta, finish: result.finish, outTokens: result.usage.out },
       answer: result.text,
       finish: result.finish,
       usage: result.usage,

@@ -1,6 +1,6 @@
 // Structured logging with an allow-list. Question text, tokens, raw IP addresses and
 // installation IDs can never be logged, because only these keys are ever written.
-const ALLOWED = new Set(['evt', 'rid', 'route', 'method', 'status', 'ms', 'code', 'env', 'iidh', 'plan', 'level', 'detail']);
+const ALLOWED = new Set(['evt', 'rid', 'route', 'method', 'status', 'ms', 'code', 'env', 'iidh', 'plan', 'level', 'detail', 'model', 'variant']);
 
 export function logEvent(fields) {
   const out = { t: new Date().toISOString() };

@@ -32,6 +32,7 @@ export function ok(body, rid) {
 export function errorResponse(err, rid) {
   const headers = { 'X-Error-Code': err.code };
   const error = { code: err.code, message: err.message };
+  if (err.extra && typeof err.extra.detail === 'string') error.detail = err.extra.detail.slice(0, 300);
   if (err.extra && Number.isFinite(err.extra.retryAfterSec)) {
     error.retryAfterSec = err.extra.retryAfterSec;
     headers['Retry-After'] = String(Math.max(1, Math.ceil(err.extra.retryAfterSec)));

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handle } from '../src/app.js';
 import { neuronsFor, MODEL_RATES, DEFAULT_EVAL_MODELS } from '../src/models.js';
-import { ModelError, parseChat, runChat } from '../src/ai.js';
+import { ModelError, classifyAnswer, parseChat, runChat } from '../src/ai.js';
+import { VARIANTS } from '../src/models.js';
 import { buildMessages, PROMPT_VERSION } from '../src/prompt.js';
 import { loadConfig } from '../src/config.js';
 import { makeEnv, makeStore, req } from './helpers.js';
@@ -62,7 +63,9 @@ test('a model without a known price is refused, never guessed', () => {
 // ---------------- response parsing ----------------
 
 test('parseChat understands both Workers AI answer shapes', () => {
-  assert.deepEqual(parseChat(chatAnswer(' hi ')), { text: 'hi', finish: 'stop', usage: { in: 700, out: 450 } });
+  const first = parseChat(chatAnswer(' hi '));
+  assert.deepEqual({ text: first.text, finish: first.finish, usage: first.usage }, { text: 'hi', finish: 'stop', usage: { in: 700, out: 450 } });
+  assert.equal(first.meta.shape, 'choices');
   assert.deepEqual(parseChat({ response: 'old style', usage: { prompt_tokens: 3, completion_tokens: 4 } }).usage, { in: 3, out: 4 });
   assert.equal(parseChat({ choices: [{ message: { content: [{ text: 'a' }, { text: 'b' }] } }] }).text, 'ab');
   assert.equal(parseChat({ choices: [{ message: { content: 'x' }, finish_reason: 'length' }] }).finish, 'length');
@@ -204,14 +207,16 @@ test('eval route: without the AI binding it is refused cleanly', async () => {
   assert.equal(r.status, 503);
 });
 
-test('eval route: a failed call is charged as UNCERTAIN (we cannot know it did not run), and nothing leaks', async () => {
+test('eval route: a failed call is charged as UNCERTAIN (we cannot know it did not run), and shows the reason', async () => {
   const env = evalEnv({}, () => {
     throw new Error('internal GPU error 0xDEAD');
   });
   const r = await evalCall(env, { model: GEMMA, question: 'hi' });
   assert.equal(r.status, 502);
   assert.equal(r.body.error.code, 'model_error');
-  assert.doesNotMatch(JSON.stringify(r.body), /GPU|0xDEAD/);
+  // this route needs the secret key, so it shows WHY it failed; the key itself is never in the answer
+  assert.match(r.body.error.detail, /GPU/);
+  assert.ok(!JSON.stringify(r.body).includes(KEY));
   const row = env._store._rows('SELECT used, reserved FROM budget')[0];
   assert.equal(row.used, 80); // UNCERTAIN_CHARGE_UNITS, not zero
   assert.equal(row.reserved, 0);
@@ -321,4 +326,110 @@ test('the AI is still switched off for the public ask route', async () => {
   assert.equal(res.status, 503);
   assert.equal((await res.json()).error.code, 'ai_disabled');
   assert.equal(env._calls.length, 0, 'ask must not reach the model while AI is disabled');
+});
+
+// ---------------- the findings of the first evaluation: empty and cut-off answers ----------------
+
+test('classifyAnswer: empty text and cut-off text are NOT valid answers', () => {
+  assert.equal(classifyAnswer({ text: 'ok', finish: 'stop' }), 'valid');
+  assert.equal(classifyAnswer({ text: '', finish: 'length' }), 'empty');
+  assert.equal(classifyAnswer({ text: '   \n', finish: 'stop' }), 'empty');
+  assert.equal(classifyAnswer({ text: 'half an ans', finish: 'length' }), 'truncated');
+  assert.equal(classifyAnswer({ text: null, finish: 'stop' }), 'empty');
+});
+
+test('parseChat: a reasoning model that used its whole limit on hidden thinking (content null, finish length)', () => {
+  const raw = { choices: [{ message: { content: null, reasoning_content: 'x'.repeat(1800) }, finish_reason: 'length' }], usage: { prompt_tokens: 316, completion_tokens: 450 } };
+  const p = parseChat(raw);
+  assert.equal(p.text, '');
+  assert.equal(p.finish, 'length');
+  assert.equal(p.meta.contentChars, 0);
+  assert.equal(p.meta.reasoningField, 'reasoning_content');
+  assert.equal(p.meta.reasoningChars, 1800);
+  assert.ok(!JSON.stringify(p).includes('xxxxxxxx'), 'the hidden reasoning text must never be copied into the result');
+  assert.equal(classifyAnswer(p), 'empty');
+});
+
+test('parseChat: content and reasoning together are both measured', () => {
+  const p = parseChat({ choices: [{ message: { content: 'answer', reasoning: 'think' }, finish_reason: 'stop' }] });
+  assert.equal(p.meta.reasoningField, 'reasoning');
+  assert.equal(p.meta.contentChars, 6);
+});
+
+test('variants: the request really carries the parameters each variant promises', async () => {
+  const seen = [];
+  const env = { AI: { run: async (m, i) => { seen.push(i); return chatAnswer('ok'); } } };
+  const msgs = [{ role: 'user', content: 'x' }];
+  const run = (model, variant) => runChat(env, model, msgs, { variant, timeoutMs: 1000 });
+  await run(GEMMA, 'base');
+  assert.equal(seen[0].max_tokens, 450);
+  assert.equal(seen[0].max_completion_tokens, undefined);
+  await run(GEMMA, 'tokens1500');
+  assert.equal(seen[1].max_completion_tokens, 1500);
+  assert.equal(seen[1].max_tokens, undefined);
+  await run(GEMMA, 'reasoning_low');
+  assert.equal(seen[2].reasoning_effort, 'low');
+  await run(GEMMA, 'kwargs_off');
+  assert.deepEqual(seen[3].chat_template_kwargs, { enable_thinking: false });
+  await run(QWEN, 'base'); // the original request: with the Qwen option
+  assert.deepEqual(seen[4].chat_template_kwargs, { enable_thinking: false });
+  await run(QWEN, 'plain'); // the same, WITHOUT the model option, to see whether the option itself breaks Qwen
+  assert.equal(seen[5].chat_template_kwargs, undefined);
+  assert.ok(Object.keys(VARIANTS).every((k) => /^[a-z0-9_]{1,30}$/.test(k)));
+  await assert.rejects(run(GEMMA, 'nonsense'), (e) => e.modelMayHaveRun === false);
+});
+
+test('eval route: an EMPTY answer is reported as empty, charged for what it really cost, and explained', async () => {
+  const raw = { choices: [{ message: { content: null, reasoning_content: 'y'.repeat(900) }, finish_reason: 'length' }], usage: { prompt_tokens: 316, completion_tokens: 450 } };
+  const env = evalEnv({}, () => raw);
+  const r = await evalCall(env, { model: GEMMA, question: 'hi' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.outcome, 'empty');
+  assert.equal(r.body.answer, '');
+  assert.equal(r.body.diag.reasoningChars, 900);
+  assert.equal(r.body.diag.outTokens, 450);
+  assert.equal(r.body.diag.finish, 'length');
+  assert.equal(r.body.neurons, 16);
+  assert.equal(env._store._rows('SELECT used FROM budget')[0].used, 16);
+  assert.ok(!JSON.stringify(r.body).includes('yyyyyyyy'));
+});
+
+test('eval route: a cut-off answer is reported as truncated', async () => {
+  const env = evalEnv({}, () => chatAnswer('half an ans', { prompt_tokens: 100, completion_tokens: 450 }, 'length'));
+  const r = await evalCall(env, { model: GEMMA, question: 'hi' });
+  assert.equal(r.body.outcome, 'truncated');
+});
+
+test('eval route: a good answer is valid', async () => {
+  const env = evalEnv();
+  assert.equal((await evalCall(env, { model: GEMMA, question: 'hi' })).body.outcome, 'valid');
+});
+
+test('eval route: only listed variants, and a probe waits longer than a normal call', async () => {
+  const env = evalEnv({ AI_TIMEOUT_MS: '2000', PROBE_TIMEOUT_MS: '5000' }, () => new Promise((r) => setTimeout(() => r(chatAnswer('slow but fine')), 2600)));
+  assert.equal((await evalCall(env, { model: GEMMA, question: 'hi', variant: 'evil' })).body.error.code, 'variant_not_allowed');
+  assert.equal((await evalCall(env, { model: GEMMA, question: 'hi', variant: 'BAD!' })).status, 400);
+  assert.equal((await evalCall(env, { model: GEMMA, question: 'hi', variant: 'base' })).status, 502); // 2.6 s > 2 s
+  const probe = await evalCall(env, { model: GEMMA, question: 'hi', variant: 'tokens1500' });
+  assert.equal(probe.status, 200);
+  assert.equal(probe.body.outcome, 'valid');
+  assert.equal(probe.body.variant, 'tokens1500');
+});
+
+test('model_error log: carries the request id and the model (so a log line can be matched to a result), never the question', async () => {
+  const lines = [];
+  const original = console.log;
+  console.log = (...a) => lines.push(a.join(' '));
+  try {
+    const env = evalEnv({}, () => { throw new Error('boom'); });
+    const r = await evalCall(env, { model: QWEN, question: 'SECRET-Q' });
+    const rid = r.body.requestId;
+    const ev = lines.map((l) => JSON.parse(l)).find((l) => l.evt === 'model_error');
+    assert.equal(ev.rid, rid);
+    assert.equal(ev.model, QWEN);
+    assert.equal(ev.detail, 'boom');
+    assert.ok(!lines.join('\n').includes('SECRET-Q'));
+  } finally {
+    console.log = original;
+  }
 });

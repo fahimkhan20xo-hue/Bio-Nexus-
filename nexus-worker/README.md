@@ -30,7 +30,7 @@ src/config.js     settings with limits; a bad setting stops the Worker (fail clo
 src/models.js     allowed models + their prices   src/prompt.js  the instructions every model gets   src/ai.js  model call
 src/validate.js   strict request validation        src/token.js   HMAC tokens
 src/http.js       responses, size-limited body reader   src/log.js   allow-list logging
-test/             82 tests, real SQLite             scripts/      smoke test, local server, secret creation
+test/             96 tests, real SQLite             scripts/      smoke test, local server, secret creation
 wrangler.toml     Cloudflare config (production + staging)
 ```
 

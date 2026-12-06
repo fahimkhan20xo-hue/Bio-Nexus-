@@ -14,10 +14,14 @@ Left out on purpose: Llama 3.3 / Llama 4 (Bengali not among their officially sup
 Mistral Small 3.1, SEA-LION (South-East Asian languages), models that need a signup form or a paid plan.
 Possible later experiment: answer in English with the best model, then translate with `@cf/ai4bharat/indictrans2-en-indic-1B`.
 
-## How to run
+## Step 0: the probe (run this before any full evaluation)
+The first evaluation was invalid (see FIRST_EVAL_FINDINGS.md). Run **`run-probe-staging`** first: 8 calls (a few hundred neurons) that show which request settings make each model return a real answer. Send me `probe.md` from the artifact `model-results`. Only then is a full evaluation worth running.
+
+## How to run the full evaluation
 1. Actions → "Nexus API (Cloudflare Worker)" → Run workflow → **`run-eval-staging`**.
 2. It deploys staging, makes a **temporary** key, asks every question to every model (about 90 calls), then **deletes the key**.
-3. Open the run → **Summary** (numbers) and download the artifact **`model-evaluation`**: `report.md` (answers to grade), `summary.md`, `results.json`.
+3. The run now **fails (red)** if not a single usable answer came back. A model that fails 3 calls in a row is skipped; two budget refusals stop the run.
+4. Open the run → **Summary** (numbers) and download the artifact **`model-evaluation`**: `report.md` (answers to grade), `summary.md`, `results.json`.
 
 ## How the grading works
 `report.md` shows each question with each model's answer, side by side, and a line to fill:

@@ -27,3 +27,17 @@ export function neuronsFor(model, usage) {
   const output = Math.max(0, usage.out || 0);
   return Math.ceil((input * rate.in + output * rate.out) / 1_000_000);
 }
+
+/**
+ * Request variants. The evaluation and probe routes accept only these NAMES; the real parameters live here, on the server.
+ *  key        which parameter carries the answer-length limit. Cloudflare's schema marks max_tokens as deprecated in favour
+ *             of max_completion_tokens (a limit that, in OpenAI-style APIs, also covers hidden reasoning tokens).
+ *  skipModelOptions  do not add the per-model options (to test whether an option itself causes an error).
+ */
+export const VARIANTS = {
+  base: { key: 'max_tokens', maxTokens: 450, extra: {}, skipModelOptions: false },
+  plain: { key: 'max_tokens', maxTokens: 450, extra: {}, skipModelOptions: true },
+  tokens1500: { key: 'max_completion_tokens', maxTokens: 1500, extra: {}, skipModelOptions: true },
+  reasoning_low: { key: 'max_completion_tokens', maxTokens: 1500, extra: { reasoning_effort: 'low' }, skipModelOptions: true },
+  kwargs_off: { key: 'max_completion_tokens', maxTokens: 1500, extra: { chat_template_kwargs: { enable_thinking: false } }, skipModelOptions: true },
+};

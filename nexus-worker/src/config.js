@@ -58,6 +58,7 @@ export function loadConfig(env) {
     doTimeoutMs: num(env, 'DO_TIMEOUT_MS', 3000, 200, 15000),
     // AI (used by the staging evaluation route today, by /v1/ask in Phase 3B)
     aiTimeoutMs: num(env, 'AI_TIMEOUT_MS', 25000, 2000, 60000),
+    probeTimeoutMs: num(env, 'PROBE_TIMEOUT_MS', 60000, 5000, 120000), // the probe waits longer, to see whether a slow model ever answers
     maxAnswerTokens: Math.floor(num(env, 'MAX_ANSWER_TOKENS', 450, 50, 2000)),
     evalBudgetPct: num(env, 'EVAL_BUDGET_PCT', 0.5, 0.05, 1),
     // What a call that timed out or failed halfway is charged: it may still have run and been billed.

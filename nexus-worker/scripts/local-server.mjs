@@ -10,10 +10,17 @@ if (process.env.FAKE_AI && process.env.EVAL_KEY) {
   // a stand-in model, only for testing the evaluation script on a computer
   env.EVAL_KEY = process.env.EVAL_KEY;
   env.AI = {
-    run: async (model, input) => ({
-      choices: [{ message: { content: `নমুনা উত্তর (sample) for: ${input.messages.at(-1).content.slice(0, 30)}` }, finish_reason: 'stop' }],
-      usage: { prompt_tokens: 300 + model.length, completion_tokens: 200 },
-    }),
+    run: async (model, input) => {
+      if (process.env.FAKE_AI === 'empty') {
+        // what the first real run returned: hidden reasoning used the whole limit, no answer text
+        return { choices: [{ message: { content: null, reasoning_content: 'x'.repeat(1500) }, finish_reason: 'length' }], usage: { prompt_tokens: 316, completion_tokens: 450 } };
+      }
+      if (process.env.FAKE_AI === 'fail') throw new Error('simulated model failure');
+      return {
+        choices: [{ message: { content: `নমুনা উত্তর (sample) for: ${input.messages.at(-1).content.slice(0, 30)}` }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 300 + model.length, completion_tokens: 200 },
+      };
+    },
   };
 }
 

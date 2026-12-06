@@ -44,7 +44,7 @@ species text fields 60-80 characters and `description` 400. Unknown fields are r
 They run the real quota rules without any AI, which is how the limits are tested.
 
 ### `POST /v1/_eval/run` (staging only, temporary `X-Eval-Key`; `404` everywhere else)
-Used only by the model evaluation. Body `{"model":"@cf/...","question":"...","lang":"bn"}`. Returns the answer, token usage and neuron cost.
+Used only by the model evaluation. Body `{"model":"@cf/...","question":"...","lang":"bn","variant":"base"}` (`variant` is a name from an allow-list: base, plain, tokens1500, reasoning_low, kwargs_off). Returns `outcome` (`valid`, `empty` or `truncated`), the answer, token usage, neuron cost and `diag` (response shape, field names, lengths, finish reason). On failure `error.detail` says why.
 It exists only while the deploy workflow's evaluation run is active (the key is created for the run and deleted after it).
 
 ## Errors
