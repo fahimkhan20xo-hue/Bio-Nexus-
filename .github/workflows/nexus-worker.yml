@@ -16,6 +16,7 @@ on:
           - install-from-zip
           - test-only
           - deploy-staging
+          - run-probe-staging
           - run-eval-staging
           - deploy-production
           - recreate-secrets-staging
@@ -66,7 +67,7 @@ jobs:
 
   # 2) Tests (real SQLite, the real Worker code). Deployment never happens if these fail.
   test:
-    if: github.event_name == 'push' || contains(fromJSON('["test-only","deploy-staging","deploy-production","run-eval-staging"]'), inputs.action)
+    if: github.event_name == 'push' || contains(fromJSON('["test-only","deploy-staging","deploy-production","run-eval-staging","run-probe-staging"]'), inputs.action)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -84,7 +85,7 @@ jobs:
   # 3) Staging: deploy, create missing secrets, then test the DEPLOYED Worker.
   deploy-staging:
     needs: test
-    if: inputs.action == 'deploy-staging' || inputs.action == 'deploy-production' || inputs.action == 'run-eval-staging'
+    if: inputs.action == 'deploy-staging' || inputs.action == 'deploy-production' || inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -128,8 +129,8 @@ jobs:
         run: |
           set -o pipefail
           node scripts/smoke.mjs "${{ steps.deploy.outputs.url }}" staging | tee smoke.log
-      - name: Evaluate candidate models (staging only, temporary key)
-        if: steps.cf.outputs.ready == 'true' && inputs.action == 'run-eval-staging'
+      - name: Run the evaluation or the probe (staging only, temporary key)
+        if: steps.cf.outputs.ready == 'true' && (inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging')
         shell: bash
         run: |
           key="$(openssl rand -hex 32)"
@@ -141,13 +142,19 @@ jobs:
           }
           trap cleanup EXIT
           set -o pipefail
-          EVAL_KEY="$key" node scripts/eval.mjs "${{ steps.deploy.outputs.url }}" --out eval-out 2>&1 | tee eval.log
-      - name: Upload the evaluation report
-        if: always() && steps.cf.outputs.ready == 'true' && inputs.action == 'run-eval-staging'
+          if [ "${{ inputs.action }}" = "run-probe-staging" ]; then
+            EVAL_KEY="$key" node scripts/probe.mjs "${{ steps.deploy.outputs.url }}" --out probe-out 2>&1 | tee probe.log
+          else
+            EVAL_KEY="$key" node scripts/eval.mjs "${{ steps.deploy.outputs.url }}" --out eval-out 2>&1 | tee eval.log
+          fi
+      - name: Upload the results
+        if: always() && steps.cf.outputs.ready == 'true' && (inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging')
         uses: actions/upload-artifact@v4
         with:
-          name: model-evaluation
-          path: nexus-worker/eval-out/
+          name: model-results
+          path: |
+            nexus-worker/eval-out/
+            nexus-worker/probe-out/
           if-no-files-found: warn
       - name: Summary
         if: always() && steps.cf.outputs.ready == 'true'
@@ -160,6 +167,7 @@ jobs:
             tail -n 40 smoke.log 2>/dev/null || true
             echo '```'
             if [ -f eval-out/summary.md ]; then cat eval-out/summary.md; fi
+            if [ -f probe-out/probe.md ]; then cat probe-out/probe.md; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # 4) Production: only when you ask for it, and only after staging passed.
