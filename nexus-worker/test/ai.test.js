@@ -9,7 +9,8 @@ import { loadConfig } from '../src/config.js';
 import { makeEnv, makeStore, req } from './helpers.js';
 
 const GEMMA = '@cf/google/gemma-4-26b-a4b-it';
-const QWEN = '@cf/qwen/qwen3-30b-a3b-fp8';
+const GLM = '@cf/zai-org/glm-4.7-flash';
+const QWEN_RETIRED = '@cf/qwen/qwen3-30b-a3b-fp8';
 const T0 = Date.UTC(2026, 10, 20, 12, 0, 0);
 const KEY = 'e'.repeat(40);
 
@@ -51,7 +52,8 @@ async function evalCall(env, body, { key = KEY, t = T0 } = {}) {
 test('neuron cost: the numbers match the published prices', () => {
   // 700 in x 9091 + 450 out x 27273 per million = 6.36 + 12.27 -> 19
   assert.equal(neuronsFor(GEMMA, { in: 700, out: 450 }), 19);
-  assert.equal(neuronsFor(QWEN, { in: 700, out: 450 }), Math.ceil((700 * 4625 + 450 * 30475) / 1e6));
+  assert.equal(neuronsFor(GLM, { in: 700, out: 450 }), Math.ceil((700 * 5500 + 450 * 36400) / 1e6));
+  assert.throws(() => neuronsFor(QWEN_RETIRED, { in: 1, out: 1 }), /no price/); // a retired model can never be charged, so never called
   assert.equal(neuronsFor(GEMMA, { in: 0, out: 0 }), 0);
   assert.equal(neuronsFor(GEMMA, { in: -5, out: 1 }), Math.ceil(27273 / 1e6));
 });
@@ -78,13 +80,13 @@ test('parseChat rejects things that are not an answer', () => {
   }
 });
 
-test('runChat: sends the options, and estimates (generously) when the model reports no usage', async () => {
+test('runChat: sends the variant, and estimates (generously) when the model reports no usage', async () => {
   let seen;
   const env = { AI: { run: async (m, i) => { seen = { m, i }; return { response: 'ক'.repeat(300) }; } } };
   const msgs = [{ role: 'system', content: 'rules' }, { role: 'user', content: 'প্রশ্ন' }];
-  const r = await runChat(env, QWEN, msgs, { maxTokens: 450, timeoutMs: 1000 });
-  assert.equal(seen.i.max_tokens, 450);
-  assert.deepEqual(seen.i.chat_template_kwargs, { enable_thinking: false }); // Qwen: no hidden long thinking
+  const r = await runChat(env, GLM, msgs, { variant: 'kwargs_off', timeoutMs: 1000 });
+  assert.equal(seen.i.max_completion_tokens, 1500);
+  assert.deepEqual(seen.i.chat_template_kwargs, { enable_thinking: false }); // the setting the probe showed works
   assert.equal(r.estimated, true);
   assert.ok(r.usage.out >= 200); // 300 Bengali characters are NOT 300/4 tokens
   assert.ok(r.neurons >= 1);
@@ -127,6 +129,8 @@ test('config: the default evaluation models all have a price; a model without on
   assert.deepEqual(c.evalModels, DEFAULT_EVAL_MODELS);
   assert.ok(c.evalModels.every((m) => MODEL_RATES[m]));
   assert.throws(() => loadConfig(makeEnv({ EVAL_MODELS: '@cf/some/unpriced-model' })));
+  assert.throws(() => loadConfig(makeEnv({ EVAL_MODELS: QWEN_RETIRED })), /retired/);
+  assert.ok(!loadConfig(makeEnv()).evalModels.includes(QWEN_RETIRED));
   assert.throws(() => loadConfig(makeEnv({ EVAL_MODELS: ',' })));
   assert.deepEqual(loadConfig(makeEnv({ EVAL_MODELS: GEMMA })).evalModels, [GEMMA]);
 });
@@ -197,7 +201,7 @@ test('eval route: only listed models, valid input only', async () => {
   assert.equal((await evalCall(env, { model: GEMMA, question: '' })).status, 400);
   assert.equal((await evalCall(env, { model: GEMMA, question: 'x'.repeat(601) })).status, 400);
   assert.equal((await evalCall(env, { model: GEMMA, question: 'hi', extra: 1 })).status, 400);
-  assert.equal((await evalCall(evalEnv({ EVAL_MODELS: GEMMA }), { model: QWEN, question: 'hi' })).body.error.code, 'model_not_allowed');
+  assert.equal((await evalCall(evalEnv({ EVAL_MODELS: GEMMA }), { model: GLM, question: 'hi' })).body.error.code, 'model_not_allowed');
   assert.equal(env._calls.length, 0);
 });
 
@@ -371,9 +375,10 @@ test('variants: the request really carries the parameters each variant promises'
   assert.equal(seen[2].reasoning_effort, 'low');
   await run(GEMMA, 'kwargs_off');
   assert.deepEqual(seen[3].chat_template_kwargs, { enable_thinking: false });
-  await run(QWEN, 'base'); // the original request: with the Qwen option
-  assert.deepEqual(seen[4].chat_template_kwargs, { enable_thinking: false });
-  await run(QWEN, 'plain'); // the same, WITHOUT the model option, to see whether the option itself breaks Qwen
+  await run(GLM, 'base');
+  assert.equal(seen[4].max_tokens, 450);
+  assert.equal(seen[4].chat_template_kwargs, undefined);
+  await run(GLM, 'plain');
   assert.equal(seen[5].chat_template_kwargs, undefined);
   assert.ok(Object.keys(VARIANTS).every((k) => /^[a-z0-9_]{1,30}$/.test(k)));
   await assert.rejects(run(GEMMA, 'nonsense'), (e) => e.modelMayHaveRun === false);
@@ -422,11 +427,11 @@ test('model_error log: carries the request id and the model (so a log line can b
   console.log = (...a) => lines.push(a.join(' '));
   try {
     const env = evalEnv({}, () => { throw new Error('boom'); });
-    const r = await evalCall(env, { model: QWEN, question: 'SECRET-Q' });
+    const r = await evalCall(env, { model: GLM, question: 'SECRET-Q' });
     const rid = r.body.requestId;
     const ev = lines.map((l) => JSON.parse(l)).find((l) => l.evt === 'model_error');
     assert.equal(ev.rid, rid);
-    assert.equal(ev.model, QWEN);
+    assert.equal(ev.model, GLM);
     assert.equal(ev.detail, 'boom');
     assert.ok(!lines.join('\n').includes('SECRET-Q'));
   } finally {

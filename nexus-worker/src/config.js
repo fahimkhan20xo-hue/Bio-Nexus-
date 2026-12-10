@@ -1,7 +1,7 @@
 // Reads settings from the Worker's environment (wrangler.toml [vars] and secrets).
 // Anything missing or out of range stops the Worker from serving (fail closed).
 
-import { DEFAULT_EVAL_MODELS, MODEL_RATES } from './models.js';
+import { DEFAULT_EVAL_MODELS, DEPRECATED, MODEL_RATES } from './models.js';
 
 export class ConfigError extends Error {}
 
@@ -77,6 +77,7 @@ function evalModels(env) {
   const raw = env.EVAL_MODELS;
   const list = raw === undefined || raw === '' ? DEFAULT_EVAL_MODELS : String(raw).split(',').map((m) => m.trim()).filter(Boolean);
   for (const m of list) {
+    if (Object.prototype.hasOwnProperty.call(DEPRECATED, m)) throw new ConfigError(`EVAL_MODELS has a retired model: ${m.slice(0, 50)}`);
     // never call a model whose price we do not know: its cost could not be budgeted
     if (!Object.prototype.hasOwnProperty.call(MODEL_RATES, m)) throw new ConfigError(`EVAL_MODELS has a model without a known price: ${m.slice(0, 60)}`);
   }

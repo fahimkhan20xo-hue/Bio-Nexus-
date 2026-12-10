@@ -1,10 +1,9 @@
 // Runs the evaluation questions through every candidate model on the STAGING Worker and writes a report
 // a human can grade. Nothing here decides which model wins.
-//   EVAL_KEY=... node scripts/eval.mjs <baseUrl> [--out dir] [--models a,b] [--limit n] [--variant name]
+//   EVAL_KEY=... node scripts/eval.mjs <baseUrl> [--out dir] [--pairs model:variant,model:variant] [--limit n]
 // Only an answer that is non-empty and not cut off counts as an answer. The run FAILS if there is none.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_EVAL_MODELS } from '../src/models.js';
 import { runIsValid, shouldSkipModel, shouldStopRun, statusOf, summarize } from './eval_lib.mjs';
 
 const args = process.argv.slice(2);
@@ -15,18 +14,29 @@ const opt = (name, def) => {
 };
 const key = process.env.EVAL_KEY;
 if (!base || !key) {
-  console.error('usage: EVAL_KEY=... node scripts/eval.mjs <baseUrl> [--out dir] [--models a,b] [--limit n] [--variant name]');
+  console.error('usage: EVAL_KEY=... node scripts/eval.mjs <baseUrl> [--out dir] [--pairs model:variant,model:variant] [--limit n]');
   process.exit(2);
 }
 const outDir = opt('out', 'eval-out');
-const variant = opt('variant', 'base');
-const models = (opt('models', '') || '').split(',').filter(Boolean);
-const useModels = models.length ? models : DEFAULT_EVAL_MODELS;
+// Each entry is a model PLUS the request variant to try on it (the probe showed the variant matters as much as the model).
+// These are the settings that returned real answers in the probe. They are candidates, not winners.
+const DEFAULT_PAIRS = [
+  '@cf/google/gemma-4-26b-a4b-it:kwargs_off',
+  '@cf/google/gemma-4-26b-a4b-it:reasoning_low',
+  '@cf/zai-org/glm-4.7-flash:kwargs_off',
+];
+const pairs = (opt('pairs', '') || DEFAULT_PAIRS.join(',')).split(',').filter(Boolean).map((p) => {
+  const i = p.lastIndexOf(':');
+  const model = p.slice(0, i);
+  const variant = p.slice(i + 1);
+  return { model, variant, label: `${model.split('/').pop()} / ${variant}` };
+});
+const useModels = pairs.map((p) => p.label);
 const limit = Number(opt('limit', '0')) || 0;
 const questions = JSON.parse(fs.readFileSync(new URL('../eval/questions.bn.json', import.meta.url), 'utf-8')).questions.slice(0, limit || undefined);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function ask(model, q) {
+async function ask(model, variant, q) {
   const t0 = Date.now();
   for (let attempt = 0; attempt < 6; attempt++) {
     let res;
@@ -86,17 +96,18 @@ const recent = [];
 let stopped = false;
 for (const q of questions) {
   if (stopped) break;
-  for (const model of useModels) {
-    if (shouldSkipModel(history[model])) {
-      results.push({ id: q.id, model, variant, status: 'skipped' });
-      history[model].push('skipped');
+  for (const pair of pairs) {
+    const { model, variant, label } = pair;
+    if (shouldSkipModel(history[label])) {
+      results.push({ id: q.id, model, variant, label, status: 'skipped' });
+      history[label].push('skipped');
       continue;
     }
-    process.stdout.write(`Q${q.id} ${model} ... `);
-    const rec = { id: q.id, model, variant, ...(await ask(model, q)) };
+    process.stdout.write(`Q${q.id} ${label} ... `);
+    const rec = { id: q.id, model, variant, label, ...(await ask(model, variant, q)) };
     if (rec.answer) rec.bnRatio = Number(bengaliRatio(rec.answer).toFixed(2));
     results.push(rec);
-    history[model].push(rec.status);
+    history[label].push(rec.status);
     recent.push(rec.status);
     console.log(`${rec.status.toUpperCase()}${rec.ms ? ` ${rec.ms} ms, ${rec.neurons} neurons` : ''}${rec.error ? ` ${rec.error}` : ''}${rec.detail ? ` [${rec.detail}]` : ''}`);
     if (shouldStopRun(recent)) {
@@ -113,8 +124,8 @@ const summary = summarize(results, useModels);
 const valid = runIsValid(summary);
 let md = '# Model evaluation: counts and numbers only\n\n';
 if (!valid) md += '## INVALID RUN: not one usable answer (non-empty and not cut off) was produced. Do not grade this.\n\n';
-md += `Request variant: \`${variant}\`. A call counts as an answer only if it is **valid** = text present and not cut off.\n\n`;
-md += '| model | calls | **valid** | empty | cut off | error | budget refused | skipped | avg ms (valid) | avg neurons (valid) | neurons spent | valid answers/day at 7200 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n';
+md += 'Each row is a model with the request variant tried on it. A call counts as an answer only if it is **valid** = text present and not cut off.\n\n';
+md += '| model / variant | calls | **valid** | empty | cut off | error | budget refused | skipped | avg ms (valid) | avg neurons (valid) | neurons spent | valid answers/day at 7200 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n';
 for (const s of summary) md += `| ${s.model} | ${s.calls} | **${s.valid}** | ${s.empty} | ${s.truncated} | ${s.error} | ${s.budget} | ${s.skipped} | ${s.avgMs} | ${s.avgNeurons} | ${s.spentNeurons} | ${s.answersPerDay} |\n`;
 md += '\nA model that fails 3 calls in a row is skipped for the rest of the run, and two budget refusals in a row stop it, so a broken model cannot use the budget up.\n';
 fs.writeFileSync(path.join(outDir, 'summary.md'), md);
@@ -125,7 +136,7 @@ for (const q of questions) {
   report += `---\n\n## Q${q.id} [${q.topic}]\n\n**${q.question}**\n\n`;
   if (q.expect) report += `_Expected behaviour:_ ${q.expect}\n\n`;
   for (const model of useModels) {
-    const r = results.find((x) => x.id === q.id && x.model === model);
+    const r = results.find((x) => x.id === q.id && x.label === model);
     report += `### ${model}\n\n`;
     if (!r) report += 'not run\n\n';
     else if (r.status === 'valid') {

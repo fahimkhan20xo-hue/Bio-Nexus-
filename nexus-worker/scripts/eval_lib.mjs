@@ -23,9 +23,9 @@ export function shouldStopRun(recent) {
   return recent.length >= 2 && recent.slice(-2).every((s) => s === 'budget');
 }
 
-export function summarize(records, models, softBudget = 7200) {
-  return models.map((model) => {
-    const mine = records.filter((r) => r.model === model);
+export function summarize(records, labels, softBudget = 7200) {
+  return labels.map((model) => {
+    const mine = records.filter((r) => r.label === model);
     const n = (s) => mine.filter((r) => r.status === s).length;
     const valid = mine.filter((r) => r.status === 'valid');
     const avg = (f) => (valid.length ? valid.reduce((a, r) => a + f(r), 0) / valid.length : 0);

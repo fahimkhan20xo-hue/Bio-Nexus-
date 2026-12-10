@@ -27,9 +27,9 @@ test('two budget refusals in a row stop the run', () => {
 
 test('the first real run would have been reported as INVALID (28 empty, 7 empty, 55 errors, nothing valid)', () => {
   const rec = [];
-  for (let i = 0; i < 28; i++) rec.push({ model: 'gemma', status: 'empty', neurons: 16 });
-  for (let i = 0; i < 2; i++) rec.push({ model: 'gemma', status: 'budget' });
-  for (let i = 0; i < 28; i++) rec.push({ model: 'qwen', status: 'error' });
+  for (let i = 0; i < 28; i++) rec.push({ label: 'gemma', status: 'empty', neurons: 16 });
+  for (let i = 0; i < 2; i++) rec.push({ label: 'gemma', status: 'budget' });
+  for (let i = 0; i < 28; i++) rec.push({ label: 'qwen', status: 'error' });
   const s = summarize(rec, ['gemma', 'qwen']);
   assert.equal(s[0].valid, 0);
   assert.equal(s[0].empty, 28);
@@ -39,9 +39,9 @@ test('the first real run would have been reported as INVALID (28 empty, 7 empty,
 
 test('summary arithmetic: valid answers per day uses only valid answers', () => {
   const rec = [
-    { model: 'a', status: 'valid', neurons: 20, ms: 1000 },
-    { model: 'a', status: 'valid', neurons: 40, ms: 3000 },
-    { model: 'a', status: 'empty', neurons: 16 },
+    { label: 'a', status: 'valid', neurons: 20, ms: 1000 },
+    { label: 'a', status: 'valid', neurons: 40, ms: 3000 },
+    { label: 'a', status: 'empty', neurons: 16 },
   ];
   const s = summarize(rec, ['a'], 7200)[0];
   assert.equal(s.valid, 2);

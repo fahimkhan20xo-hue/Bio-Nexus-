@@ -8,14 +8,17 @@
 
 export const MODEL_RATES = {
   '@cf/google/gemma-4-26b-a4b-it': { in: 9091, out: 27273 },
-  '@cf/qwen/qwen3-30b-a3b-fp8': { in: 4625, out: 30475 },
   '@cf/zai-org/glm-4.7-flash': { in: 5500, out: 36400 },
 };
 
-// Extra request options some models need (for example to stop long hidden "thinking" that would cost neurons).
-export const MODEL_OPTIONS = {
-  '@cf/qwen/qwen3-30b-a3b-fp8': { chat_template_kwargs: { enable_thinking: false } },
+// Cloudflare retires models. Calls to these fail ("5028 ... was deprecated"), so they are refused up front.
+export const DEPRECATED = {
+  '@cf/qwen/qwen3-30b-a3b-fp8': 'deprecated by Cloudflare on 2026-11-20 (seen in the probe: error 5028)',
 };
+
+// Per-model request options. Empty on purpose: the probe showed the options belong to a named VARIANT (below),
+// chosen per evaluation, not baked into a model.
+export const MODEL_OPTIONS = {};
 
 export const DEFAULT_EVAL_MODELS = Object.keys(MODEL_RATES);
 

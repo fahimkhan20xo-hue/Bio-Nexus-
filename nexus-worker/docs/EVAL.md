@@ -3,19 +3,19 @@
 Goal: compare the candidate models on 30 Bengali HSC Biology questions, then choose a default **together**, from evidence.
 No model is assumed to be the winner. AI stays **disabled** for the public `/v1/ask` route throughout.
 
-## Candidates (chosen from Cloudflare's catalog, pricing page "Last updated Nov 18, 2026")
-| model | why it is on the list | neurons per million tokens (in / out) |
+## What is evaluated now (after the probe)
+The probe showed the REQUEST SETTING matters as much as the model, so the evaluation compares model + setting pairs:
+| pair | what it means | probe cost / speed |
 |---|---|---|
-| `@cf/google/gemma-4-26b-a4b-it` | Google open model, strong general ability | 9,091 / 27,273 |
-| `@cf/qwen/qwen3-30b-a3b-fp8` | Cloudflare lists explicit multilingual support | 4,625 / 30,475 |
-| `@cf/zai-org/glm-4.7-flash` | Cloudflare lists "100+ languages", cheap | 5,500 / 36,400 |
+| Gemma 4 26B, `kwargs_off` | thinking off | 5 neurons, 1.6 s |
+| Gemma 4 26B, `reasoning_low` | thinking on, low effort | 17 neurons, 10.8 s |
+| GLM 4.7 Flash, `kwargs_off` | thinking off | 8 neurons, 2.4 s |
 
-Left out on purpose: Llama 3.3 / Llama 4 (Bengali not among their officially supported languages; 70B is also very expensive here),
-Mistral Small 3.1, SEA-LION (South-East Asian languages), models that need a signup form or a paid plan.
-Possible later experiment: answer in English with the best model, then translate with `@cf/ai4bharat/indictrans2-en-indic-1B`.
+Qwen3 30B was retired by Cloudflare on 2026-11-20 and is no longer usable. A replacement multilingual candidate can be added after re-checking the catalog (lists go stale within days).
+Left out: Llama 3.3 / 4 (Bengali not among their official languages), Mistral Small 3.1, SEA-LION, models that need a signup form or a paid plan.
 
-## Step 0: the probe (run this before any full evaluation)
-The first evaluation was invalid (see FIRST_EVAL_FINDINGS.md). Run **`run-probe-staging`** first: 8 calls (a few hundred neurons) that show which request settings make each model return a real answer. Send me `probe.md` from the artifact `model-results`. Only then is a full evaluation worth running.
+## Step 0 (done): the probe
+The first evaluation was invalid and the probe explained why (FIRST_EVAL_FINDINGS.md). The probe is finished; `run-probe-staging` remains available for re-checks.
 
 ## How to run the full evaluation
 1. Actions → "Nexus API (Cloudflare Worker)" → Run workflow → **`run-eval-staging`**.
