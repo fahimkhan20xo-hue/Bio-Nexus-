@@ -13,7 +13,8 @@ app depends on it.
 | `GET /v1/health` | is the service up |
 | `POST /v1/register` | gives an installation an anonymous signed token |
 | `GET /v1/quota` | the installation's own daily usage, plus a coarse "global" state |
-| `POST /v1/ask` | fully checks the request, then answers `503 ai_disabled` (no AI yet) |
+| `GET /v1/consent` | the consent text and its version |
+| `POST /v1/ask` | the AI pipeline. **AI is off by default**: then it checks the request and answers `503 ai_disabled` ([docs/PIPELINE.md](docs/PIPELINE.md)) |
 | `POST /v1/_eval/run` | **staging only**, temporary key: runs one question on one candidate model (see [docs/EVAL.md](docs/EVAL.md)) |
 | `POST /v1/_test/*` | **staging only**: reserve / settle budget without AI, so quota, replay and concurrency can be tested for real |
 
@@ -30,7 +31,7 @@ src/config.js     settings with limits; a bad setting stops the Worker (fail clo
 src/models.js     allowed models + their prices   src/prompt.js  the instructions every model gets   src/ai.js  model call
 src/validate.js   strict request validation        src/token.js   HMAC tokens
 src/http.js       responses, size-limited body reader   src/log.js   allow-list logging
-test/             96 tests, real SQLite             scripts/      smoke test, local server, secret creation
+test/             123 tests, real SQLite             scripts/      smoke test, local server, secret creation
 wrangler.toml     Cloudflare config (production + staging)
 ```
 

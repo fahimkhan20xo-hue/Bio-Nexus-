@@ -44,3 +44,7 @@ export const VARIANTS = {
   reasoning_low: { key: 'max_completion_tokens', maxTokens: 1500, extra: { reasoning_effort: 'low' }, skipModelOptions: true },
   kwargs_off: { key: 'max_completion_tokens', maxTokens: 1500, extra: { chat_template_kwargs: { enable_thinking: false } }, skipModelOptions: true },
 };
+
+/** The model chosen after the graded evaluation (Gemma 4, thinking off). Changing it needs a new evaluation. */
+export const SELECTED_MODEL = '@cf/google/gemma-4-26b-a4b-it';
+export const SELECTED_VARIANT = 'kwargs_off';

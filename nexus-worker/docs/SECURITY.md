@@ -23,6 +23,14 @@
 - Neither question, answer nor key is logged (tested).
 - **New limitation:** Cloudflare's 10,000-neuron allowance is per account, but our budget counter is per Worker. Staging and production count separately, so the real cap can be reached first. A refused model call is handled (nothing charged, 503, offline Nexus keeps working).
 
+## Phase 3B step 2 (the AI pipeline): security notes
+- **Consent is enforced by the server** (a version string), without storing anything about the user.
+- **The cache cannot be used to get round a limit**: a cached answer still passes replay, IP and daily checks and counts as one of the 15. It never holds history or species text and keeps only a hash of the question.
+- **AI in production needs two deliberate switches** (`AI_ENABLED` and `ALLOW_PRODUCTION_AI=yes`); production also has no AI binding. A test proves both.
+- **A model call that fails or times out is charged as uncertain**; a call that never started is not.
+- The AI smoke test turns AI on in staging for one run and **always** turns it off (guarded by a test).
+- **Not verified on real Cloudflare yet:** the cache path inside the real Durable Object, the real 15 s timeout behaviour, and the real answer text after cleaning. The staging action `run-ai-smoke-staging` checks them.
+
 ## Known limitations (no hiding)
 1. **An installation ID is not an identity.** Anyone can make new ones. The real brakes are per-IP limits and the global budget. Worst case an attacker uses up the day's free AI budget: AI answers pause until midnight UTC and the offline Nexus keeps working. No money is lost.
 2. **Sideloaded APKs cannot be attested** (no Play Integrity guarantee), so a determined attacker can copy the app's protocol. Accepted, and bounded by (1).
@@ -32,7 +40,7 @@
 6. Cleanup of old rows runs every 6 hours by an alarm; a short window of stale rows is harmless.
 
 ## Test report
-Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **96 tests, 96 passed, 0 failed** (54 for Phase 3A, 42 for Phase 3B, after the audit and the first evaluation; see AUDIT_RESPONSE.md and FIRST_EVAL_FINDINGS.md).
+Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **123 tests, 123 passed, 0 failed** (54 for Phase 3A, 69 for Phase 3B). Also executed locally: the smoke script (staging and production) and the AI smoke test over real HTTP against a local server with a fake model (18/18).
 On real Cloudflare (run by the owner): the staging deployment checks, **22/22 passed**.
 Then the deployment smoke script against a local server running the same code: **staging 22/22, production 18/18.**
 

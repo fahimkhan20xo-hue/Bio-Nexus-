@@ -52,3 +52,17 @@ test('workflow: nothing deploys by itself (a push only runs the tests)', { skip 
 test('workflow: the unzip step cannot touch anything outside nexus-worker/', { skip }, () => {
   assert.match(text, /grep -v '\^nexus-worker\/'/);
 });
+
+test('workflow: AI is turned on only inside the staging smoke test, and always turned off again', { skip }, () => {
+  const onAt = text.indexOf('--var AI_ENABLED:true');
+  assert.ok(onAt > 0, 'the smoke test must turn AI on explicitly, for that run only');
+  assert.equal(text.split('AI_ENABLED:true').length - 1, 1, 'AI is enabled in exactly one place');
+  const offAt = text.indexOf('Turn AI OFF again (always runs)');
+  assert.ok(offAt > onAt, 'the step that turns it off comes after');
+  const offBlock = text.slice(offAt, offAt + 900);
+  assert.match(offBlock, /if: always\(\)/, 'the turn-off step must run even when the test fails');
+  assert.match(offBlock, /aiEnabled == false/, 'and it must verify that AI is really off');
+  const j = jobs();
+  assert.ok(!j['deploy-production'].includes('AI_ENABLED'), 'production never gets the AI switch');
+  assert.ok(!/ALLOW_PRODUCTION_AI/.test(text), 'nothing in the workflow can allow AI in production');
+});

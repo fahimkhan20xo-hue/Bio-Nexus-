@@ -65,6 +65,9 @@ check('register returns a token', reg.status === 200 && typeof reg.json?.token =
 const token = reg.json?.token;
 check('free plan allows 15 per day', reg.json?.limits?.dailyPerInstall === 15);
 
+const cons = await call('/v1/consent');
+check('consent text is served with a version', cons.status === 200 && !!cons.json?.version && !!cons.json?.text?.en?.body && !!cons.json?.text?.bn?.body, cons.text.slice(0, 120));
+
 // 3. quota
 const q = await call('/v1/quota', { headers: { authorization: `Bearer ${token}` } });
 check('quota shows 15 remaining', q.status === 200 && q.json?.remaining === 15, q.text.slice(0, 200));

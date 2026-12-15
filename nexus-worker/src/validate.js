@@ -71,14 +71,19 @@ const SPECIES_FIELDS = {
 
 export function validateAsk(body) {
   if (!isPlainObject(body)) throw bad('The body must be a JSON object.');
-  onlyKeys(body, ['question', 'lang', 'screen', 'species', 'history'], 'the request');
+  onlyKeys(body, ['question', 'lang', 'screen', 'species', 'history', 'consentVersion'], 'the request');
   const out = {
     question: text(body.question, 'question', 1, 600),
     lang: 'en',
     screen: '',
     species: null,
     history: [],
+    consentVersion: '',
   };
+  if (body.consentVersion !== undefined) {
+    if (typeof body.consentVersion !== 'string' || !/^[A-Za-z0-9._-]{1,10}$/.test(body.consentVersion)) throw bad('"consentVersion" is not valid.');
+    out.consentVersion = body.consentVersion;
+  }
   if (body.lang !== undefined) {
     if (!LANGS.has(body.lang)) throw bad('"lang" must be en, bn or ja.');
     out.lang = body.lang;

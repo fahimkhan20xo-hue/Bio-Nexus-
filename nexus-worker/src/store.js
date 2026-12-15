@@ -23,6 +23,9 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS counters_exp ON counters(exp)',
   'CREATE TABLE IF NOT EXISTS seen_rid(rid TEXT PRIMARY KEY, ts INTEGER NOT NULL)',
   'CREATE INDEX IF NOT EXISTS seen_ts ON seen_rid(ts)',
+  // Answers to plain general questions only (never history or species text). The key is a hash: the question is not stored.
+  'CREATE TABLE IF NOT EXISTS ai_cache(key TEXT PRIMARY KEY, answer TEXT NOT NULL, lang TEXT, created INTEGER NOT NULL, last INTEGER NOT NULL, hits INTEGER NOT NULL DEFAULT 0)',
+  'CREATE INDEX IF NOT EXISTS ai_cache_created ON ai_cache(created)',
   // Plans are written only by future SERVER-SIDE subscription verification. Nothing in the API writes here.
   'CREATE TABLE IF NOT EXISTS entitlements(iid TEXT PRIMARY KEY, plan TEXT NOT NULL, expires INTEGER)',
 ];
@@ -115,7 +118,7 @@ export class QuotaStore {
    * Reserve budget for one AI request. Everything below happens atomically.
    * Order matters: cheap rejections first, and the budget check last.
    */
-  admit({ iid, ipHash, rid, now, units, cfg }) {
+  admit({ iid, ipHash, rid, now, units, cfg, cacheKey }) {
     return this.tx(() => {
       const day = dayOf(now);
       this._expireStale(now, cfg.reservationTtlSec);
@@ -136,6 +139,17 @@ export class QuotaStore {
       const used = (this._rows('SELECT count FROM install_day WHERE iid = ? AND day = ?', iid, day)[0] || { count: 0 }).count;
       if (used >= plan.daily) {
         return deny('install_quota_exhausted', { retryAfterSec: secsToNextDay(now), plan: plan.name, dailyLimit: plan.daily });
+      }
+
+      // A cached answer costs no budget and no model call, but it is still a request: it was checked above (replay, IP rate,
+      // IP daily cap, installation daily limit) and it counts against the installation's daily allowance.
+      if (cacheKey) {
+        const hit = this._rows('SELECT answer FROM ai_cache WHERE key = ? AND created >= ?', cacheKey, now - cfg.cacheTtlSec * 1000)[0];
+        if (hit) {
+          this._run('UPDATE ai_cache SET hits = hits + 1, last = ? WHERE key = ?', now, cacheKey);
+          this._run('INSERT INTO install_day(iid, day, count) VALUES(?, ?, 1) ON CONFLICT(iid, day) DO UPDATE SET count = count + 1', iid, day);
+          return { ok: true, cached: true, answer: hit.answer, plan: plan.name, dailyLimit: plan.daily, remaining: plan.daily - (used + 1) };
+        }
       }
 
       const inflight = this._rows("SELECT COUNT(*) AS n FROM reservations WHERE iid = ? AND state = 'held'", iid)[0].n;
@@ -210,6 +224,21 @@ export class QuotaStore {
     });
   }
 
+  /** Stores a good answer for a plain question. Oldest rows go first when the table is full. */
+  cachePut({ key, answer, lang, now, cfg }) {
+    return this.tx(() => {
+      if (typeof key !== 'string' || key.length !== 64 || typeof answer !== 'string' || answer.length < 20 || answer.length > 4000) {
+        return deny('cache_rejected');
+      }
+      this._run('INSERT OR REPLACE INTO ai_cache(key, answer, lang, created, last, hits) VALUES(?, ?, ?, ?, ?, 0)', key, answer, lang || '', now, now);
+      const n = this._rows('SELECT COUNT(*) AS n FROM ai_cache')[0].n;
+      if (n > cfg.cacheMaxRows) {
+        this._run('DELETE FROM ai_cache WHERE key IN (SELECT key FROM ai_cache ORDER BY created ASC LIMIT ?)', n - cfg.cacheMaxRows + 50);
+      }
+      return { ok: true };
+    });
+  }
+
   /** What the app may know: its own usage, and only a coarse state for the shared budget. */
   status({ iid, ipHash, now, cfg }) {
     return this.tx(() => {
@@ -246,6 +275,7 @@ export class QuotaStore {
       this._run('DELETE FROM budget WHERE day < ?', day - 30);
       this._run("DELETE FROM reservations WHERE state != 'held' AND created < ?", now - 3 * DAY_MS);
       this._run('DELETE FROM entitlements WHERE expires IS NOT NULL AND expires < ?', now);
+      this._run('DELETE FROM ai_cache WHERE created < ?', now - (cfg.cacheTtlSec || 604800) * 1000);
       return { ok: true };
     });
   }

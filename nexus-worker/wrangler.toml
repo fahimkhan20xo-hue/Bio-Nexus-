@@ -13,6 +13,9 @@ enabled = true
 [vars]
 ENVIRONMENT = "production"
 AI_ENABLED = "false"                  # stays false in Phase 3A: there is no AI code yet
+# AI_MODEL / AI_VARIANT default to the chosen Gemma 4 + kwargs_off. CONSENT_VERSION defaults to "1".
+# AI stays OFF until you switch it on: in staging only through the run-ai-smoke-staging action. Production needs
+# ALLOW_PRODUCTION_AI = "yes" as well, and has no AI binding.
 # Everything below is optional: the defaults are written in src/config.js. Uncomment to change.
 # FREE_DAILY_PER_INSTALL = "15"
 # GLOBAL_DAILY_BUDGET_UNITS = "9000"   # Workers AI neurons per day we allow ourselves (free allowance: 10000)

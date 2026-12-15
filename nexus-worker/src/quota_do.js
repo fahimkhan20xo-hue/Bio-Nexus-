@@ -31,6 +31,10 @@ export class QuotaDO extends DurableObject {
     return this.store.reserveBudget(p);
   }
 
+  async cachePut(p) {
+    return this.store.cachePut(p);
+  }
+
   async settle(p) {
     return this.store.settle(p);
   }
@@ -41,7 +45,7 @@ export class QuotaDO extends DurableObject {
 
   async alarm() {
     // plain data only: the limits are re-read from the env on every request, cleanup needs just a few
-    this.store.cleanup(Date.now(), { reservationTtlSec: 90, ridTtlSec: 900 });
+    this.store.cleanup(Date.now(), { reservationTtlSec: 90, ridTtlSec: 900, cacheTtlSec: 604800 });
     await this.ctx.storage.setAlarm(Date.now() + CLEANUP_EVERY_MS);
   }
 }

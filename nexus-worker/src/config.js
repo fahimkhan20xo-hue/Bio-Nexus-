@@ -1,7 +1,7 @@
 // Reads settings from the Worker's environment (wrangler.toml [vars] and secrets).
 // Anything missing or out of range stops the Worker from serving (fail closed).
 
-import { DEFAULT_EVAL_MODELS, DEPRECATED, MODEL_RATES } from './models.js';
+import { DEFAULT_EVAL_MODELS, DEPRECATED, MODEL_RATES, SELECTED_MODEL, SELECTED_VARIANT, VARIANTS } from './models.js';
 
 export class ConfigError extends Error {}
 
@@ -37,9 +37,14 @@ export function loadConfig(env) {
   if (reserveUnits > maxUnits) throw new ConfigError('RESERVE_UNITS_PER_REQUEST is above MAX_UNITS_PER_REQUEST');
   if (Math.floor(num(env, 'UNCERTAIN_CHARGE_UNITS', 80, 1, 100000)) > maxUnits) throw new ConfigError('UNCERTAIN_CHARGE_UNITS is above MAX_UNITS_PER_REQUEST');
 
+  const aiEnabled = env.AI_ENABLED === 'true';
+  // AI in production needs a deliberate second switch. Nothing sets it today.
+  if (environment === 'production' && aiEnabled && env.ALLOW_PRODUCTION_AI !== 'yes') {
+    throw new ConfigError('AI is not allowed in production yet');
+  }
   return {
     environment,
-    aiEnabled: env.AI_ENABLED === 'true', // stays false in Phase 3A
+    aiEnabled,
     tokenTtlDays: num(env, 'TOKEN_TTL_DAYS', 30, 1, 365),
     tsSkewSec: num(env, 'TS_SKEW_SEC', 300, 30, 3600),
     maxBodyRegister: num(env, 'MAX_BODY_BYTES_REGISTER', 1024, 256, 8192),
@@ -59,7 +64,15 @@ export function loadConfig(env) {
     // AI (used by the staging evaluation route today, by /v1/ask in Phase 3B)
     aiTimeoutMs: num(env, 'AI_TIMEOUT_MS', 25000, 2000, 60000),
     probeTimeoutMs: num(env, 'PROBE_TIMEOUT_MS', 60000, 5000, 120000), // the probe waits longer, to see whether a slow model ever answers
-    maxAnswerTokens: Math.floor(num(env, 'MAX_ANSWER_TOKENS', 450, 50, 2000)),
+    maxAnswerTokens: Math.floor(num(env, 'MAX_ANSWER_TOKENS', 600, 50, 2000)),
+    // the public ask route
+    aiModel: aiModel(env),
+    aiVariant: aiVariant(env),
+    aiAnswerTimeoutMs: num(env, 'AI_ANSWER_TIMEOUT_MS', 15000, 3000, 60000), // Gemma off: 6.6 s on average in the evaluation, one 58 s outlier
+    consentVersion: consentVersion(env),
+    cacheTtlSec: num(env, 'CACHE_TTL_SEC', 604800, 60, 2592000),
+    cacheMaxRows: Math.floor(num(env, 'CACHE_MAX_ROWS', 2000, 50, 20000)),
+    cacheVersion: String(env.CACHE_VERSION === undefined ? '1' : env.CACHE_VERSION).slice(0, 10),
     evalBudgetPct: num(env, 'EVAL_BUDGET_PCT', 0.5, 0.05, 1),
     // What a call that timed out or failed halfway is charged: it may still have run and been billed.
     uncertainChargeUnits: Math.floor(num(env, 'UNCERTAIN_CHARGE_UNITS', 80, 1, 100000)),
@@ -71,6 +84,25 @@ export function loadConfig(env) {
       institution: plan(env, 'INSTITUTION', 200, 0.95),
     },
   };
+}
+
+function aiModel(env) {
+  const m = env.AI_MODEL === undefined || env.AI_MODEL === '' ? SELECTED_MODEL : String(env.AI_MODEL);
+  if (Object.prototype.hasOwnProperty.call(DEPRECATED, m)) throw new ConfigError('AI_MODEL is a retired model');
+  if (!Object.prototype.hasOwnProperty.call(MODEL_RATES, m)) throw new ConfigError('AI_MODEL has no known price');
+  return m;
+}
+
+function aiVariant(env) {
+  const v = env.AI_VARIANT === undefined || env.AI_VARIANT === '' ? SELECTED_VARIANT : String(env.AI_VARIANT);
+  if (!Object.prototype.hasOwnProperty.call(VARIANTS, v)) throw new ConfigError('AI_VARIANT is not a known variant');
+  return v;
+}
+
+function consentVersion(env) {
+  const v = env.CONSENT_VERSION === undefined || env.CONSENT_VERSION === '' ? '1' : String(env.CONSENT_VERSION);
+  if (!/^[A-Za-z0-9._-]{1,10}$/.test(v)) throw new ConfigError('CONSENT_VERSION is not valid');
+  return v;
 }
 
 function evalModels(env) {
@@ -97,6 +129,8 @@ export function storeConfig(cfg) {
     reservationTtlSec: cfg.reservationTtlSec,
     maxInflight: cfg.maxInflight,
     ridTtlSec: cfg.ridTtlSec,
+    cacheTtlSec: cfg.cacheTtlSec,
+    cacheMaxRows: cfg.cacheMaxRows,
     plans: cfg.plans,
   };
 }

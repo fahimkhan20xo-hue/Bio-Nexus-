@@ -7,6 +7,9 @@ import { checkReplayHeaders, validateAsk, validateEval, validateKeys, validateRe
 import { buildMessages, PROMPT_VERSION } from './prompt.js';
 import { runChat } from './ai.js';
 import { VARIANTS } from './models.js';
+import { cacheKey, isCacheable } from './cache.js';
+import { CONSENT_TEXT, DISCLAIMER } from './consent.js';
+import { sanitizeAnswer } from './sanitize.js';
 
 export const API_VERSION = '3A.1';
 
@@ -62,6 +65,7 @@ const DENY = {
   unknown_reservation: [404, 'unknown_reservation', 'That reservation does not exist.'],
   already_settled: [409, 'already_settled', 'That reservation is already finished.'],
   invalid_action: [400, 'invalid_request', 'The action is not valid.'],
+  cache_rejected: [500, 'internal_error', 'Something went wrong on our side.'],
 };
 
 function denyToError(d) {
@@ -114,24 +118,83 @@ async function quota(ctx) {
   if (!s.ok) throw denyToError(s);
   const { ok: _ok, ...rest } = s;
   ctx.plan = s.plan;
-  return ok({ ...rest, aiEnabled: cfg.aiEnabled, serverTime: nowSec }, rid);
+  return ok({ ...rest, aiEnabled: cfg.aiEnabled, consentVersion: cfg.consentVersion, serverTime: nowSec }, rid);
+}
+
+/** The exact consent text and its version. The app shows this text, stores the choice with the version, and sends the version with each ask. */
+async function consent(ctx) {
+  const { cfg, rid } = ctx;
+  return ok({ version: cfg.consentVersion, text: CONSENT_TEXT, disclaimer: DISCLAIMER }, rid);
 }
 
 async function ask(ctx) {
-  const { request, env, cfg, now, nowSec } = ctx;
+  const { request, env, cfg, now, nowSec, rid } = ctx;
   const auth = await authenticate(request, env, nowSec);
   ctx.iidh = auth.iidh;
-  checkReplayHeaders(request.headers, nowSec, cfg.tsSkewSec);
-  validateAsk(await readJsonLimited(request, cfg.maxBodyAsk));
+  const { rid: clientRid } = checkReplayHeaders(request.headers, nowSec, cfg.tsSkewSec);
+  const body = validateAsk(await readJsonLimited(request, cfg.maxBodyAsk));
   const ipHash = await ipHashOf(request, env);
-  // Phase 3A: no AI. The request is fully checked, but nothing is reserved or spent.
-  const gate = await callQuota(env, cfg, (q) => q.ipGate({ ipHash, now, cfg: storeConfig(cfg) }));
-  if (!gate.ok) throw denyToError(gate);
+
+  // AI switched off: the request is fully checked, but nothing is reserved, spent or sent anywhere.
   if (!cfg.aiEnabled) {
-    throw new ApiError(503, 'ai_disabled', 'AI answers are not available yet. Nexus keeps working offline.');
+    const gate = await callQuota(env, cfg, (q) => q.ipGate({ ipHash, now, cfg: storeConfig(cfg) }));
+    if (!gate.ok) throw denyToError(gate);
+    throw new ApiError(503, 'ai_disabled', 'AI answers are not available yet. Nexus keeps working offline.', { fallback: true });
   }
-  // AI_ENABLED=true before Phase 3B exists is a configuration mistake: refuse rather than guess.
-  throw new ApiError(501, 'not_implemented', 'AI answers are not implemented in this version.');
+
+  // No AI without the user's consent to the CURRENT policy. The server stores nothing about the user: the app keeps the choice.
+  if (body.consentVersion !== cfg.consentVersion) {
+    throw new ApiError(403, 'consent_required', 'Please accept the current AI notice first.', { fallback: true });
+  }
+
+  const messages = buildMessages({ question: body.question, lang: body.lang, species: body.species, history: body.history });
+  const key = isCacheable(body)
+    ? await cacheKey({ model: cfg.aiModel, variant: cfg.aiVariant, promptVersion: PROMPT_VERSION, cacheVersion: cfg.cacheVersion, lang: body.lang, question: body.question })
+    : null;
+
+  // One atomic step: replay, IP and daily limits, a cache lookup, and (on a miss) the budget reservation.
+  const r = await callQuota(env, cfg, (q) =>
+    q.admit({ iid: auth.iid, ipHash, rid: clientRid, now, units: cfg.reserveUnits, cfg: storeConfig(cfg), cacheKey: key }),
+  );
+  if (!r.ok) throw denyToError(r);
+  ctx.plan = r.plan;
+  const common = { plan: r.plan, dailyLimit: r.dailyLimit, remaining: r.remaining, disclaimer: DISCLAIMER, promptVersion: PROMPT_VERSION };
+  if (r.cached) return ok({ answer: r.answer, cached: true, truncated: false, ...common }, rid);
+
+  const settle = (action, actualUnits) =>
+    callQuota(env, cfg, (q) => q.settle({ reservationId: r.reservationId, iid: auth.iid, action, actualUnits, now, cfg: storeConfig(cfg) }));
+
+  let result;
+  try {
+    result = await runChat(env, cfg.aiModel, messages, { variant: cfg.aiVariant, maxTokens: cfg.maxAnswerTokens, timeoutMs: cfg.aiAnswerTimeoutMs });
+  } catch (e) {
+    const detail = String((e && e.message) || e);
+    logEvent({ evt: 'model_error', level: 'error', rid, model: cfg.aiModel, variant: cfg.aiVariant, detail });
+    // a call that started may still be billed: charge it as uncertain. Only a call that never started is given back.
+    const mayHaveRun = !(e && e.modelMayHaveRun === false);
+    await settle(mayHaveRun ? 'commit' : 'release', mayHaveRun ? cfg.uncertainChargeUnits : undefined).catch(() => {});
+    const timedOut = /timeout/i.test(detail);
+    throw new ApiError(
+      timedOut ? 504 : 502,
+      timedOut ? 'ai_timeout' : 'ai_failed',
+      'AI could not answer right now. Nexus keeps working offline.',
+      { fallback: true, retryAfterSec: 10 },
+    );
+  }
+
+  // the model ran: charge what it really used, whatever we decide to do with the text
+  await settle('commit', result.neurons);
+
+  const clean = sanitizeAnswer(result.text, { finish: result.finish });
+  if (!clean.text) {
+    throw new ApiError(502, clean.leak ? 'unsafe_answer' : 'empty_answer', 'AI could not answer that. Nexus keeps working offline.', { fallback: true });
+  }
+  const truncated = clean.cut || result.finish === 'length';
+  // cache only a complete, clean answer to a plain question; a failed cache write never fails the request
+  if (key && !truncated && !clean.leak) {
+    await callQuota(env, cfg, (q) => q.cachePut({ key, answer: clean.text, lang: body.lang, now, cfg: storeConfig(cfg) })).catch(() => {});
+  }
+  return ok({ answer: clean.text, cached: false, truncated, ...common }, rid);
 }
 
 function stagingOnly(cfg) {
@@ -258,6 +321,7 @@ const ROUTES = {
   '/v1/health': { GET: health },
   '/v1/register': { POST: register },
   '/v1/quota': { GET: quota },
+  '/v1/consent': { GET: consent },
   '/v1/ask': { POST: ask },
   '/v1/_test/reserve': { POST: testReserve },
   '/v1/_test/settle': { POST: testSettle },

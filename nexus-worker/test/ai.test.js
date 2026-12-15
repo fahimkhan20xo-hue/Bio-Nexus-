@@ -192,7 +192,7 @@ test('eval route: a good call returns the answer and charges the real cost', asy
   assert.equal(row.reserved, 0);
   assert.equal(env._calls[0].model, GEMMA);
   assert.equal(env._calls[0].input.messages.at(-1).content, 'কোষ কী?');
-  assert.equal(env._calls[0].input.max_tokens, 450);
+  assert.equal(env._calls[0].input.max_tokens, 600);
 });
 
 test('eval route: only listed models, valid input only', async () => {

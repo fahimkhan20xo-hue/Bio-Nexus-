@@ -6,6 +6,7 @@ import { makeEnv } from '../test/helpers.js';
 
 const port = Number(process.env.PORT || 8788);
 const env = makeEnv({ ENVIRONMENT: process.env.ENVIRONMENT || 'staging' });
+if (process.env.AI_ENABLED === 'true') env.AI_ENABLED = 'true';
 if (process.env.FAKE_AI && process.env.EVAL_KEY) {
   // a stand-in model, only for testing the evaluation script on a computer
   env.EVAL_KEY = process.env.EVAL_KEY;

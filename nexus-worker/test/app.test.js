@@ -200,13 +200,6 @@ test('ask without a token is 401, even with a perfect body', async () => {
   assert.equal(r.status, 401);
 });
 
-test('AI_ENABLED=true before Phase 3B exists is refused, not guessed', async () => {
-  const env = makeEnv({ AI_ENABLED: 'true' });
-  const { token } = await register(env);
-  const r = await post(env, '/v1/ask', token, { question: 'hi' });
-  assert.equal(r.status, 501);
-});
-
 // ---------------- quota, replay, concurrency (staging test endpoints) ----------------
 
 test('test endpoints do not exist in production', async () => {

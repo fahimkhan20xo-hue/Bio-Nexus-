@@ -29,15 +29,20 @@ No authentication. `200 {"ok":true,"service":"nexus-api","apiVersion":"3A.1","en
 `200 {"ok":true,"plan":"free","dailyLimit":15,"used":2,"remaining":13,"resetsInSec":41000,"global":"ok","aiEnabled":false,"serverTime":...}`
 `global` is `ok`, `throttled` or `exhausted`. Budget numbers are never exposed. Days reset at 00:00 UTC.
 
+### `GET /v1/consent`
+No authentication. `{"version":"1","text":{"en":{"title","body","accept","decline"},"bn":{...}},"disclaimer":{"en","bn"}}`. Show this text before the first AI answer, keep the user's choice on the phone together with `version`.
+
 ### `POST /v1/ask` (token + replay headers)
 ```json
-{ "question": "Why are mitochondria the powerhouse of the cell?", "lang": "en", "screen": "SpeciesPage",
+{ "question": "Why are mitochondria the powerhouse of the cell?", "lang": "en", "consentVersion": "1",
+  "screen": "SpeciesPage",
   "species": { "scientific": "Panthera leo", "common": "Lion", "description": "..." },
   "history": [ { "role": "user", "text": "..." }, { "role": "assistant", "text": "..." } ] }
 ```
-Limits: `question` 1-600 characters, `lang` en|bn|ja, `screen` 40 characters of `A-Za-z0-9_.:-`, at most 4 history items of 400 characters,
-species text fields 60-80 characters and `description` 400. Unknown fields are refused. Body at most 16 KB.
-**Phase 3A:** after validation this returns `503 ai_disabled`. Nothing is reserved or spent.
+`question` 1-600 characters; at most 4 history items of 400 characters; species text fields 60-80 characters, `description` 400; unknown fields refused; body at most 16 KB.
+Success `200`: `{"ok":true,"answer":"...","cached":false,"truncated":false,"plan":"free","dailyLimit":15,"remaining":14,"disclaimer":{"en":"...","bn":"..."},"promptVersion":"p1"}`.
+With `AI_ENABLED=false` it answers `503 ai_disabled`. Details of each step: [PIPELINE.md](PIPELINE.md).
+**Whenever `error.fallback` is true, answer with the offline Nexus.** The codes that carry it: `ai_disabled`, `consent_required`, `ai_timeout` (504), `ai_failed` (502), `empty_answer` (502), `unsafe_answer` (502), `ai_unavailable` (503, budget or no model).
 
 ### `POST /v1/_test/reserve` and `/v1/_test/settle` (staging only; `404` in production)
 `reserve {"units":40}` gives `{"reservationId":"..."}`. `settle {"reservationId":"...","action":"commit"|"release","actualUnits":12}`.
@@ -64,7 +69,8 @@ It exists only while the deploy workflow's evaluation run is active (the key is 
 | 415 | `unsupported_media_type` | |
 | 429 | `rate_limited`, `register_limited`, `daily_limit_reached`, `too_many_concurrent` | wait, see `retryAfterSec` |
 | 500 | `internal_error`, `server_misconfigured` | |
-| 501 | `not_implemented` | AI turned on before Phase 3B exists |
+| 403 | `consent_required` | the current consent version was not sent |
+| 504 | `ai_timeout` | the model took more than 15 s |
 | 503 | `ai_disabled`, `ai_unavailable`, `service_unavailable`, `busy` | AI off or budget used up: **use the offline Nexus** |
 
 ## Default limits (change in `wrangler.toml`)
