@@ -16,6 +16,7 @@ on:
           - install-from-zip
           - test-only
           - deploy-staging
+          - run-ai-smoke-staging
           - run-probe-staging
           - run-eval-staging
           - deploy-production
@@ -67,7 +68,7 @@ jobs:
 
   # 2) Tests (real SQLite, the real Worker code). Deployment never happens if these fail.
   test:
-    if: github.event_name == 'push' || contains(fromJSON('["test-only","deploy-staging","deploy-production","run-eval-staging","run-probe-staging"]'), inputs.action)
+    if: github.event_name == 'push' || contains(fromJSON('["test-only","deploy-staging","deploy-production","run-eval-staging","run-probe-staging","run-ai-smoke-staging"]'), inputs.action)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -85,7 +86,7 @@ jobs:
   # 3) Staging: deploy, create missing secrets, then test the DEPLOYED Worker.
   deploy-staging:
     needs: test
-    if: inputs.action == 'deploy-staging' || inputs.action == 'deploy-production' || inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging'
+    if: inputs.action == 'deploy-staging' || inputs.action == 'deploy-production' || inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging' || inputs.action == 'run-ai-smoke-staging'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -129,6 +130,27 @@ jobs:
         run: |
           set -o pipefail
           node scripts/smoke.mjs "${{ steps.deploy.outputs.url }}" staging | tee smoke.log
+      # AI is OFF in staging by default. This action turns it on for the duration of one test, then ALWAYS turns it off again.
+      - name: Turn AI ON for this test only (staging)
+        if: steps.cf.outputs.ready == 'true' && inputs.action == 'run-ai-smoke-staging'
+        shell: bash
+        run: |
+          set -o pipefail
+          npx wrangler deploy --env staging --var AI_ENABLED:true 2>&1 | tail -n 8
+      - name: AI end-to-end test on staging
+        if: steps.cf.outputs.ready == 'true' && inputs.action == 'run-ai-smoke-staging'
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/ai-smoke.mjs "${{ steps.deploy.outputs.url }}" | tee ai-smoke.log
+      - name: Turn AI OFF again (always runs)
+        if: always() && steps.cf.outputs.ready == 'true' && inputs.action == 'run-ai-smoke-staging'
+        shell: bash
+        run: |
+          npx wrangler deploy --env staging 2>&1 | tail -n 5
+          sleep 5
+          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "${{ steps.deploy.outputs.url }}/v1/health" | tee health-after.json
+          jq -e '.aiEnabled == false' health-after.json
       - name: Run the evaluation or the probe (staging only, temporary key)
         if: steps.cf.outputs.ready == 'true' && (inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging')
         shell: bash
@@ -168,6 +190,7 @@ jobs:
             echo '```'
             if [ -f eval-out/summary.md ]; then cat eval-out/summary.md; fi
             if [ -f probe-out/probe.md ]; then cat probe-out/probe.md; fi
+            if [ -f ai-smoke.log ]; then echo '```'; tail -n 30 ai-smoke.log; echo '```'; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # 4) Production: only when you ask for it, and only after staging passed.
