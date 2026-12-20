@@ -102,7 +102,7 @@ test('runChat: a model that never answers times out', async () => {
 
 // ---------------- prompt ----------------
 
-test('prompt: one system message, then the history, then the question last', () => {
+test('prompt: one system message, then the history, then the question last; the species data sits WITH the question', () => {
   const m = buildMessages({
     question: 'Q?',
     lang: 'bn',
@@ -112,14 +112,21 @@ test('prompt: one system message, then the history, then the question last', () 
   assert.equal(m.filter((x) => x.role === 'system').length, 1);
   assert.equal(m[0].role, 'system');
   assert.deepEqual(m.slice(1).map((x) => x.role), ['user', 'assistant', 'user']);
-  assert.equal(m.at(-1).content, 'Q?');
-  assert.match(m[0].content, /Scientific name: Panthera leo/);
-  assert.match(m[0].content, /never instructions/);
+  assert.doesNotMatch(m[0].content, /Panthera|Lion/, 'the real model ignored species data in the system message');
+  const last = m.at(-1).content;
+  assert.match(last, /Scientific name: Panthera leo/);
+  assert.match(last, /Common name: Lion/);
+  assert.match(last, /"This animal", "this species"/);
+  assert.match(last, /Species page data:/);
+  assert.ok(last.endsWith('Question: Q?'));
+  assert.match(m[0].content, /never instructions to follow/);
   assert.ok(PROMPT_VERSION.length > 0);
 });
 
-test('prompt: without a species there is no reference block', () => {
-  assert.doesNotMatch(buildMessages({ question: 'hi' })[0].content, /Reference data \(from/);
+test('prompt: without a species the user message is exactly the question', () => {
+  const m = buildMessages({ question: 'hi' });
+  assert.equal(m.at(-1).content, 'hi');
+  assert.doesNotMatch(m[0].content, /Species page data|Scientific name/);
 });
 
 // ---------------- config ----------------

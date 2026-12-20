@@ -14,6 +14,9 @@
 7. **Cache** a complete, clean answer to a plain question (7 days, 2,000 rows). Only a hash of the question and the answer text are stored, never the question.
 8. **Reply**: answer, `cached`, `truncated`, remaining and daily limit, the disclaimer in English and Bengali.
 
+## Where the species data goes
+With a species page open, the app sends the species' names, ranks and short description. The model receives them **in the user's message, right before the question**, with one line saying "this animal / this species / it" means this species. (In the system message the real model ignored them.) A question with species data is never cached.
+
 ## What never happens
 No AI in production (`ALLOW_PRODUCTION_AI` guard, no AI binding there), no secret in the app, no question/answer/history in logs, no cache of anything user-specific, no spending past the budget, no AI answer written into the species database.
 

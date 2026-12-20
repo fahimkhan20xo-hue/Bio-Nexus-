@@ -371,3 +371,26 @@ test('the cache stores only a hash and the answer, never the question text', asy
   assert.doesNotMatch(dump, /SECRET-QUESTION-IN-STORAGE/);
   assert.match(dump, /"key":"[0-9a-f]{64}"/);
 });
+
+test('species page: the model receives the species data in the same message as the question (regression of the real finding)', async () => {
+  const env = aiEnv();
+  const token = await register(env);
+  const r = await ask(env, token, {
+    question: 'Tell me about this animal in two sentences.',
+    lang: 'en',
+    species: { scientific: 'Panthera leo', common: 'Lion', description: 'A large cat that lives in prides.' },
+  });
+  assert.equal(r.status, 200);
+  const msgs = env._calls[0].i.messages;
+  assert.doesNotMatch(msgs[0].content, /Panthera|Lion/);
+  assert.match(msgs.at(-1).content, /Common name: Lion/);
+  assert.match(msgs.at(-1).content, /Question: Tell me about this animal in two sentences\./);
+});
+
+test('sanitize: an ordinary sentence that says "reference data" is NOT cut; a copied scaffold still is', () => {
+  const t = 'Based on the reference data provided, the lion lives in groups called prides.';
+  assert.equal(sanitizeAnswer(t).text, t);
+  assert.equal(sanitizeAnswer('বাক্য একটি। Species page data: Scientific name: X').text, 'বাক্য একটি।');
+  assert.equal(sanitizeAnswer('বাক্য একটি। The user is looking at this species page in the app.').text, 'বাক্য একটি।');
+  assert.equal(sanitizeAnswer('বাক্য একটি। **Reference data:** more').text, 'বাক্য একটি।');
+});

@@ -14,6 +14,7 @@
 | One call took 58 s | 15 s timeout, then fallback to the offline Nexus; the call is charged as uncertain (80 units) |
 | Raw LaTeX such as `$I^A$` and Markdown in answers | cleaned to plain text (`src/sanitize.js`) |
 | English words mixed into Bengali | not changed; the prompt asks for key terms in brackets |
+| **Species data in the system message was ignored** (found by the AI smoke test on Dec 20: "Tell me about this animal" got "which animal do you mean?") | the species data now sits in the user's message, right before the question, with a line saying that "this animal" means it. `PROMPT_VERSION` p2. The smoke test now checks this on every run. **Not yet confirmed on the real model**; the unit tests can only prove where the text is, not that Gemma uses it |
 | Thinking off may hurt harder questions | not measured beyond the 30 questions. Needs the owner's reading of real use |
 | Quality was graded on a small, draft question set | re-run a graded evaluation before any public launch |
 

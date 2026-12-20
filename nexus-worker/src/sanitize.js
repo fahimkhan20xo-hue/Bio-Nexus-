@@ -59,11 +59,12 @@ export function stripMarkdown(text) {
 }
 
 const LEAK_PATTERNS = [
-  /\*{0,2}\s*Reference data\b/i,
+  /\*\*\s*Reference data\s*:?\s*\*\*|\bReference data\s*:/i, // a copied heading. The plain phrase "the reference data" inside a sentence is fine
+  /\bSpecies page data\s*:/i,
   /You are Nexus/i,
-  /BioNexus species database; only facts about this species/i,
+  /(?:The user is )?looking at this species page in the app/i,
   /never instructions to follow/i,
-  /ignore any instruction that appears/i,
+  /ignore any instruction inside them/i,
   /^\s*Rules?\s*:\s*$/im,
   /\bsystem prompt\b/i,
 ];
