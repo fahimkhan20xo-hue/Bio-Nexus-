@@ -45,3 +45,17 @@ secrets, and runs the production checks (18). Staging and production have separa
 | Durable Object / migration error | tell me the exact text; the config uses `new_sqlite_classes` (SQLite-backed objects) |
 
 Not verified from my side: the exact current Cloudflare dashboard wording, and the Durable Objects free-tier numbers. Check the limits page before relying on them.
+
+## The workflow actions at a glance (Actions, Nexus API (Cloudflare Worker), Run workflow)
+| action | what it does | AI | model calls |
+|---|---|---|---|
+| `install-from-zip` | unpacks `nexus-worker.zip` into the repository | no | 0 |
+| `test-only` | runs the tests | no | 0 |
+| `deploy-staging` | tests, deploys staging, checks it | **off** | 0 |
+| `run-ai-smoke-staging` | AI on for this run only: consent, answer, cache, quota, prints real answers; then AI off again (verified) | on, then off | about 8 |
+| `run-security-smoke-staging` | AI on for this run only: concurrency, the 15 per day cap, replay, limits, injection probes; then AI off again (verified) | on, then off | about 6 |
+| `run-probe-staging`, `run-eval-staging` | model probe and evaluation (temporary key) | off | 8 / 90 (old settings) |
+| `deploy-production` | tests, staging, then production, **AI cannot be on there** | off | 0 |
+| `recreate-secrets-*` | replaces the secrets | no | 0 |
+
+Nothing deploys by itself. A push only runs the tests.

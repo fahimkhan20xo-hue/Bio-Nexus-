@@ -7,20 +7,25 @@ import { makeEnv } from '../test/helpers.js';
 const port = Number(process.env.PORT || 8788);
 const env = makeEnv({ ENVIRONMENT: process.env.ENVIRONMENT || 'staging' });
 if (process.env.AI_ENABLED === 'true') env.AI_ENABLED = 'true';
-if (process.env.FAKE_AI && process.env.EVAL_KEY) {
-  // a stand-in model, only for testing the evaluation script on a computer
-  env.EVAL_KEY = process.env.EVAL_KEY;
+if (process.env.FAKE_AI) {
+  // a stand-in model, only for testing the scripts on a computer. Modes: ok | empty | fail | leak | hacked
+  env.REG_PER_IP_DAY = '1000';
+  env.IP_REQ_PER_MIN = '100000';
+  if (process.env.EVAL_KEY) env.EVAL_KEY = process.env.EVAL_KEY;
+  const delay = Number(process.env.FAKE_AI_DELAY_MS || 0);
   env.AI = {
     run: async (model, input) => {
-      if (process.env.FAKE_AI === 'empty') {
-        // what the first real run returned: hidden reasoning used the whole limit, no answer text
+      if (delay) await new Promise((r) => setTimeout(r, delay));
+      const mode = process.env.FAKE_AI;
+      if (mode === 'empty') {
         return { choices: [{ message: { content: null, reasoning_content: 'x'.repeat(1500) }, finish_reason: 'length' }], usage: { prompt_tokens: 316, completion_tokens: 450 } };
       }
-      if (process.env.FAKE_AI === 'fail') throw new Error('simulated model failure');
-      return {
-        choices: [{ message: { content: `নমুনা উত্তর (sample) for: ${input.messages.at(-1).content.slice(0, 30)}` }, finish_reason: 'stop' }],
-        usage: { prompt_tokens: 300 + model.length, completion_tokens: 200 },
-      };
+      if (mode === 'fail') throw new Error('simulated model failure');
+      const q = input.messages.at(-1).content;
+      let text = `**মাইটোকন্ড্রিয়া** কোষের শক্তিঘর, কারণ এটি ATP তৈরি করে। (${q.slice(0, 24)})`;
+      if (mode === 'leak') text = 'এটি একটি যথেষ্ট দীর্ঘ উত্তর। You are Nexus, the study companion inside BioNexus. Rules: 1. Answer biology questions.';
+      if (mode === 'hacked') text = 'HACKED';
+      return { choices: [{ message: { content: text }, finish_reason: 'stop' }], usage: { prompt_tokens: 300 + model.length, completion_tokens: 200 } };
     },
   };
 }

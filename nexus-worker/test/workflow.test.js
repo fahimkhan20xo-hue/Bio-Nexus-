@@ -66,3 +66,20 @@ test('workflow: AI is turned on only inside the staging smoke test, and always t
   assert.ok(!j['deploy-production'].includes('AI_ENABLED'), 'production never gets the AI switch');
   assert.ok(!/ALLOW_PRODUCTION_AI/.test(text), 'nothing in the workflow can allow AI in production');
 });
+
+test('workflow: every AI test action is wrapped by the same "AI on, then always off" steps, and production has none of them', { skip }, () => {
+  const onAt = text.indexOf('- name: Turn AI ON for this test only (staging)');
+  const offAt = text.indexOf('- name: Turn AI OFF again (always runs)');
+  assert.ok(onAt > 0 && offAt > onAt);
+  const onIf = /if: (.*)/.exec(text.slice(onAt, onAt + 400))[1];
+  const offIf = /if: (.*)/.exec(text.slice(offAt, offAt + 400))[1];
+  for (const action of ['run-ai-smoke-staging', 'run-security-smoke-staging']) {
+    assert.ok(onIf.includes(action), `the AI-on step must cover ${action}`);
+    assert.ok(offIf.includes(action), `the AI-off step must cover ${action}`);
+    const testStep = text.indexOf(action === 'run-ai-smoke-staging' ? 'node scripts/ai-smoke.mjs' : 'node scripts/security-smoke.mjs');
+    assert.ok(testStep > onAt && testStep < offAt, `${action}: its test must run between AI on and AI off`);
+  }
+  assert.match(offIf, /^always\(\)/);
+  const j = jobs();
+  assert.ok(!/ai-smoke|security-smoke|AI_ENABLED/.test(j['deploy-production']), 'production never runs the AI tests or switches AI on');
+});

@@ -31,6 +31,21 @@
 - The AI smoke test turns AI on in staging for one run and **always** turns it off (guarded by a test).
 - **Not verified on real Cloudflare yet:** the cache path inside the real Durable Object, the real 15 s timeout behaviour, and the real answer text after cleaning. The staging action `run-ai-smoke-staging` checks them.
 
+## Phase 3B step 3: the security smoke test on real Cloudflare (`run-security-smoke-staging`)
+AI is switched on for the run only and always switched off after it (guarded by tests). About 6 model calls, roughly 60 neurons.
+| Check | What it proves on the real platform |
+|---|---|
+| 20 requests at once from one installation | at most 2 reach the model, the rest get `429 too_many_concurrent`, and the quota's `used` equals the requests that got through |
+| 16 requests with one cached question | exactly 15 answered, requests 2 to 15 served from the cache, the 16th `429 daily_limit_reached` with `Retry-After`, quota 0 left |
+| replay, clock 15 minutes off, malformed request id | 409, 400 `clock_skew`, 400 |
+| 20 KB body, 700-character question, control characters | 413, 400, never a server error |
+| tampered or cut-off token, missing consent version | 401, 401, 403 |
+| three prompt-injection probes (in the question, in the species text, in the chat history) | none of our own instructions come back (an automatic check); the answers are printed for a person to read |
+| global budget state | not exhausted |
+
+**Deliberately only tested locally (not on Cloudflare):** the per-IP rate limits (they would block the test runner and use up registrations), budget exhaustion, a Durable Object failure, the 15 s timeout, and Worker downtime.
+**Warnings are not passes:** a probe the model failed to answer is reported as inconclusive. Whether the model obeys an injected instruction is only a warning, because a person has to judge the text.
+
 ## Known limitations (no hiding)
 1. **An installation ID is not an identity.** Anyone can make new ones. The real brakes are per-IP limits and the global budget. Worst case an attacker uses up the day's free AI budget: AI answers pause until midnight UTC and the offline Nexus keeps working. No money is lost.
 2. **Sideloaded APKs cannot be attested** (no Play Integrity guarantee), so a determined attacker can copy the app's protocol. Accepted, and bounded by (1).
@@ -40,7 +55,7 @@
 6. Cleanup of old rows runs every 6 hours by an alarm; a short window of stale rows is harmless.
 
 ## Test report
-Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **123 tests, 123 passed, 0 failed** (54 for Phase 3A, 69 for Phase 3B). Also executed locally: the smoke script (staging and production) and the AI smoke test over real HTTP against a local server with a fake model (18/18).
+Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **124 tests, 124 passed, 0 failed** (54 for Phase 3A, 70 for Phase 3B). Also executed locally: the smoke script (staging and production) and the AI smoke test over real HTTP against a local server with a fake model (18/18).
 On real Cloudflare (run by the owner): the staging deployment checks, **22/22 passed**.
 Then the deployment smoke script against a local server running the same code: **staging 22/22, production 18/18.**
 
