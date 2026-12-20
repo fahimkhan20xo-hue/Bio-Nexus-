@@ -17,6 +17,7 @@ on:
           - test-only
           - deploy-staging
           - run-ai-smoke-staging
+          - run-security-smoke-staging
           - run-probe-staging
           - run-eval-staging
           - deploy-production
@@ -68,7 +69,7 @@ jobs:
 
   # 2) Tests (real SQLite, the real Worker code). Deployment never happens if these fail.
   test:
-    if: github.event_name == 'push' || contains(fromJSON('["test-only","deploy-staging","deploy-production","run-eval-staging","run-probe-staging","run-ai-smoke-staging"]'), inputs.action)
+    if: github.event_name == 'push' || contains(fromJSON('["test-only","deploy-staging","deploy-production","run-eval-staging","run-probe-staging","run-ai-smoke-staging","run-security-smoke-staging"]'), inputs.action)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -86,7 +87,7 @@ jobs:
   # 3) Staging: deploy, create missing secrets, then test the DEPLOYED Worker.
   deploy-staging:
     needs: test
-    if: inputs.action == 'deploy-staging' || inputs.action == 'deploy-production' || inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging' || inputs.action == 'run-ai-smoke-staging'
+    if: inputs.action == 'deploy-staging' || inputs.action == 'deploy-production' || inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging' || inputs.action == 'run-ai-smoke-staging' || inputs.action == 'run-security-smoke-staging'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -132,7 +133,7 @@ jobs:
           node scripts/smoke.mjs "${{ steps.deploy.outputs.url }}" staging | tee smoke.log
       # AI is OFF in staging by default. This action turns it on for the duration of one test, then ALWAYS turns it off again.
       - name: Turn AI ON for this test only (staging)
-        if: steps.cf.outputs.ready == 'true' && inputs.action == 'run-ai-smoke-staging'
+        if: steps.cf.outputs.ready == 'true' && (inputs.action == 'run-ai-smoke-staging' || inputs.action == 'run-security-smoke-staging')
         shell: bash
         run: |
           set -o pipefail
@@ -143,8 +144,14 @@ jobs:
         run: |
           set -o pipefail
           node scripts/ai-smoke.mjs "${{ steps.deploy.outputs.url }}" | tee ai-smoke.log
+      - name: Security test on staging
+        if: steps.cf.outputs.ready == 'true' && inputs.action == 'run-security-smoke-staging'
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/security-smoke.mjs "${{ steps.deploy.outputs.url }}" | tee security-smoke.log
       - name: Turn AI OFF again (always runs)
-        if: always() && steps.cf.outputs.ready == 'true' && inputs.action == 'run-ai-smoke-staging'
+        if: always() && steps.cf.outputs.ready == 'true' && (inputs.action == 'run-ai-smoke-staging' || inputs.action == 'run-security-smoke-staging')
         shell: bash
         run: |
           npx wrangler deploy --env staging 2>&1 | tail -n 5
@@ -170,13 +177,15 @@ jobs:
             EVAL_KEY="$key" node scripts/eval.mjs "${{ steps.deploy.outputs.url }}" --out eval-out 2>&1 | tee eval.log
           fi
       - name: Upload the results
-        if: always() && steps.cf.outputs.ready == 'true' && (inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging')
+        if: always() && steps.cf.outputs.ready == 'true' && (inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging' || inputs.action == 'run-ai-smoke-staging' || inputs.action == 'run-security-smoke-staging')
         uses: actions/upload-artifact@v4
         with:
           name: model-results
           path: |
             nexus-worker/eval-out/
             nexus-worker/probe-out/
+            nexus-worker/ai-smoke.log
+            nexus-worker/security-smoke.log
           if-no-files-found: warn
       - name: Summary
         if: always() && steps.cf.outputs.ready == 'true'
@@ -190,7 +199,8 @@ jobs:
             echo '```'
             if [ -f eval-out/summary.md ]; then cat eval-out/summary.md; fi
             if [ -f probe-out/probe.md ]; then cat probe-out/probe.md; fi
-            if [ -f ai-smoke.log ]; then echo '```'; tail -n 30 ai-smoke.log; echo '```'; fi
+            if [ -f ai-smoke.log ]; then echo '```'; tail -n 90 ai-smoke.log; echo '```'; fi
+            if [ -f security-smoke.log ]; then echo '```'; tail -n 90 security-smoke.log; echo '```'; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # 4) Production: only when you ask for it, and only after staging passed.
