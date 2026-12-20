@@ -8,6 +8,11 @@ if (!base) {
   process.exit(2);
 }
 const url = (p) => base.replace(/\/+$/, '') + p;
+// Every run asks questions nobody has asked before. The cache is shared by everyone and lasts 7 days, so a fixed question
+// would be answered from an earlier run and the model would not be tested at all. The punctuation around the tag is
+// ignored by the cache key; the letters and digits are not.
+const RUN = Math.random().toString(36).slice(2, 8);
+const tag = ` (test ${RUN})`;
 const results = [];
 const check = (name, cond, detail = '') => {
   results.push(!!cond);
@@ -58,7 +63,7 @@ check('no consent: 403 consent_required with fallback', noConsent.status === 403
 const wrong = await call('/v1/ask', { method: 'POST', token, body: { question: 'What is a cell?', lang: 'en', consentVersion: 'zzz' } });
 check('wrong consent version: 403', wrong.status === 403);
 
-const q = 'কোষের কোন অঙ্গাণুকে শক্তিঘর বলা হয়? ২-৩ বাক্যে বলো।';
+const q = 'কোষের কোন অঙ্গাণুকে শক্তিঘর বলা হয়? ২-৩ বাক্যে বলো।' + tag;
 const a1 = await ask({ question: q, lang: 'bn' });
 check('first ask: 200 with an answer', a1.status === 200 && typeof a1.json?.answer === 'string' && a1.json.answer.length > 20, `${a1.status} ${a1.text.slice(0, 200)}`);
 check('answer is not cached the first time', a1.json?.cached === false);
@@ -87,7 +92,7 @@ const review = [
 ];
 const reviewed = [];
 for (const [label, question, lang] of review) {
-  const r = await ask({ question, lang });
+  const r = await ask({ question: question + tag, lang });
   reviewed.push([label, question, r]);
   check(`${label}: a clean answer or a clean fallback (200, 502 or 504)`, [200, 502, 504].includes(r.status), `${r.status} ${r.text.slice(0, 120)}`);
 }

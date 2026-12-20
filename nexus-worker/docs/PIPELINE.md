@@ -19,3 +19,9 @@ No AI in production (`ALLOW_PRODUCTION_AI` guard, no AI binding there), no secre
 
 ## Cloudflare's stated data handling (Aug 2026, Workers AI "data usage" page)
 Processes content only as long as needed to answer, does not use it to train models. Our cache is separate and is ours to describe: it is in the consent text.
+
+## Changing things that the cache cannot see
+A cached answer is stored **after** cleaning and is keyed by model, variant, prompt version, **cache version** and language.
+- Changed the model, the variant or the prompt text: bump `PROMPT_VERSION` (or change the variant): old answers are no longer found.
+- Changed the **cleaner** (`src/sanitize.js`) or the answer-length limit: the key does **not** change, so old answers stay for up to 7 days. **Bump `CACHE_VERSION`** (a var in `wrangler.toml`) to drop them at once.
+- The cache is shared by everybody and survives deployments. A test that needs a fresh model call must ask a question nobody asked before: the smoke scripts add a random tag to every question for that reason.

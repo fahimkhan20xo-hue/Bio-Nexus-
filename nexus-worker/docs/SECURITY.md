@@ -44,6 +44,7 @@ AI is switched on for the run only and always switched off after it (guarded by 
 | global budget state | not exhausted |
 
 **Deliberately only tested locally (not on Cloudflare):** the per-IP rate limits (they would block the test runner and use up registrations), budget exhaustion, a Durable Object failure, the 15 s timeout, and Worker downtime.
+**Every run asks fresh questions** (a random tag), because the cache is shared and lasts 7 days. The first real run showed why: a fixed question was served from an earlier run's cache, and a check that expected a fresh model call failed. A regression test now runs both scripts twice in a row.
 **Warnings are not passes:** a probe the model failed to answer is reported as inconclusive. Whether the model obeys an injected instruction is only a warning, because a person has to judge the text.
 
 ## Known limitations (no hiding)
@@ -55,7 +56,7 @@ AI is switched on for the run only and always switched off after it (guarded by 
 6. Cleanup of old rows runs every 6 hours by an alarm; a short window of stale rows is harmless.
 
 ## Test report
-Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **124 tests, 124 passed, 0 failed** (54 for Phase 3A, 70 for Phase 3B). Also executed locally: the smoke script (staging and production) and the AI smoke test over real HTTP against a local server with a fake model (18/18).
+Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **126 tests, 126 passed, 0 failed** (54 for Phase 3A, 72 for Phase 3B). On real Cloudflare (run by the owner): the staging checks 23/23, the AI smoke test 18/18 on its first run; its second run failed one check for the reason above (a test bug, not a product bug; the AI was switched off again afterwards, verified). Also executed locally: the smoke script (staging and production) and the AI smoke test over real HTTP against a local server with a fake model (18/18).
 On real Cloudflare (run by the owner): the staging deployment checks, **22/22 passed**.
 Then the deployment smoke script against a local server running the same code: **staging 22/22, production 18/18.**
 
