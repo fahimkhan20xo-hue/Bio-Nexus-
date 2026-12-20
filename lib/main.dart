@@ -7,6 +7,7 @@ import 'dashboard.dart';
 import 'extras.dart';
 import 'flashcards.dart';
 import 'nexus.dart';
+import 'nexus_ai.dart';
 import 'whats_new.dart';
 import 'fx.dart';
 import 'images.dart';
@@ -34,6 +35,7 @@ Future<void> main() async {
       // language and theme are read now, so the first screen is already in the right language
       savedPrefs = await loadAppPrefs();
       await nexus.load();
+      await nexusAi.load(); // quiet: reads the AI choices; the server check runs in the background
       await loadPhotoPref();
     },
     builder: () => BioNexusApp(initialPrefs: savedPrefs),
@@ -969,6 +971,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 secondary: const Icon(Icons.auto_awesome),
               ),
             ),
+          ),
+          // shown only when the server has AI switched on
+          AnimatedBuilder(
+            animation: nexusAi,
+            builder: (context, _) => nexusAi.serverAi == true
+                ? _box(
+                    SwitchListTile(
+                      value: nexusAi.userOn,
+                      onChanged: (v) => nexusAi.setUserOn(v),
+                      title: Text(t('AI answers (online)', 'AI উত্তর (অনলাইন)', 'AI回答（オンライン）')),
+                      subtitle: Text(t('Questions go to an online AI service only after you accept the notice. Turn off to stay fully offline.',
+                          'নোটিস মানার পরই প্রশ্ন অনলাইন AI সেবায় যায়। পুরো অফলাইন থাকতে বন্ধ করো।',
+                          '説明に同意した後だけ、質問がオンラインのAIに送られます。完全オフラインにするにはオフにしてください。')),
+                      secondary: const Icon(Icons.auto_awesome_outlined),
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
           _box(
             ListTile(

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'data.dart';
 import 'fx.dart';
+import 'nexus_ai.dart';
 import 'nexus_context.dart';
 import 'nexus_knowledge.dart';
 
@@ -631,7 +632,8 @@ class _NexusHostState extends State<NexusHost> {
         final mq = MediaQuery.of(context);
         final size = mq.size;
         final keyboard = mq.viewInsets.bottom > 0;
-        final onQuiz = nexusCtx.screen.toLowerCase().contains('quiz'); // do not distract during a quiz
+        // do not distract during a quiz, and the AI page has its own full-screen look
+        final onQuiz = nexusCtx.screen.toLowerCase().contains('quiz') || nexusCtx.screen == 'NexusAiPage';
         if (!on || keyboard || _sheetOpen || onQuiz) return const SizedBox.shrink();
 
         final pos = _clamp(_pos ?? _start(size, mq.padding), size, mq.padding);
@@ -761,6 +763,7 @@ class _NexusPanelState extends State<NexusPanel> {
   void initState() {
     super.initState();
     nexus.addListener(_onChat);
+    nexusAi.refreshAvailability(); // quiet: is the AI switched on at the server?
     WidgetsBinding.instance.addPostFrameCallback((_) => _toBottom(jump: true));
   }
 
@@ -803,6 +806,12 @@ class _NexusPanelState extends State<NexusPanel> {
     } else if (c.ask != null) {
       nexus.ask(c.ask!);
     }
+  }
+
+  void _openAi() {
+    final lang = widget.lang;
+    Navigator.of(context).pop(); // close this window
+    openNexusAi(lang);
   }
 
   void _run(String a) {
@@ -878,6 +887,17 @@ class _NexusPanelState extends State<NexusPanel> {
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ]),
+                    ),
+                    // only when the server has AI switched on and the user has not turned it off
+                    AnimatedBuilder(
+                      animation: nexusAi,
+                      builder: (context, _) => nexusAi.available
+                          ? TextButton.icon(
+                              onPressed: _openAi,
+                              icon: const Icon(Icons.auto_awesome, size: 18),
+                              label: const Text('AI'),
+                            )
+                          : const SizedBox.shrink(),
                     ),
                     PopupMenuButton<String>(
                       tooltip: '',
