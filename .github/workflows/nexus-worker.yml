@@ -8,6 +8,10 @@ on:
       - '.github/workflows/nexus-worker.yml'
   workflow_dispatch:
     inputs:
+      minutes:
+        description: "Only for run-staging-ai-window: how many minutes AI stays on in staging (5 to 60)"
+        type: string
+        default: '20'
       action:
         description: "What should this run do?"
         type: choice
@@ -18,6 +22,7 @@ on:
           - deploy-staging
           - run-ai-smoke-staging
           - run-security-smoke-staging
+          - run-staging-ai-window
           - run-probe-staging
           - run-eval-staging
           - deploy-production
@@ -69,7 +74,7 @@ jobs:
 
   # 2) Tests (real SQLite, the real Worker code). Deployment never happens if these fail.
   test:
-    if: github.event_name == 'push' || contains(fromJSON('["test-only","deploy-staging","deploy-production","run-eval-staging","run-probe-staging","run-ai-smoke-staging","run-security-smoke-staging"]'), inputs.action)
+    if: github.event_name == 'push' || contains(fromJSON('["test-only","deploy-staging","deploy-production","run-eval-staging","run-probe-staging","run-ai-smoke-staging","run-security-smoke-staging","run-staging-ai-window"]'), inputs.action)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -87,7 +92,7 @@ jobs:
   # 3) Staging: deploy, create missing secrets, then test the DEPLOYED Worker.
   deploy-staging:
     needs: test
-    if: inputs.action == 'deploy-staging' || inputs.action == 'deploy-production' || inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging' || inputs.action == 'run-ai-smoke-staging' || inputs.action == 'run-security-smoke-staging'
+    if: inputs.action == 'deploy-staging' || inputs.action == 'deploy-production' || inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging' || inputs.action == 'run-ai-smoke-staging' || inputs.action == 'run-security-smoke-staging' || inputs.action == 'run-staging-ai-window'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -133,7 +138,7 @@ jobs:
           node scripts/smoke.mjs "${{ steps.deploy.outputs.url }}" staging | tee smoke.log
       # AI is OFF in staging by default. This action turns it on for the duration of one test, then ALWAYS turns it off again.
       - name: Turn AI ON for this test only (staging)
-        if: steps.cf.outputs.ready == 'true' && (inputs.action == 'run-ai-smoke-staging' || inputs.action == 'run-security-smoke-staging')
+        if: steps.cf.outputs.ready == 'true' && (inputs.action == 'run-ai-smoke-staging' || inputs.action == 'run-security-smoke-staging' || inputs.action == 'run-staging-ai-window')
         shell: bash
         run: |
           set -o pipefail
@@ -150,8 +155,21 @@ jobs:
         run: |
           set -o pipefail
           node scripts/security-smoke.mjs "${{ steps.deploy.outputs.url }}" | tee security-smoke.log
+      - name: Keep AI on for the test window (staging, time-boxed)
+        if: steps.cf.outputs.ready == 'true' && inputs.action == 'run-staging-ai-window'
+        shell: bash
+        timeout-minutes: 70
+        env:
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          case "$MINUTES" in ''|*[!0-9]*) MINUTES=20;; esac
+          if [ "$MINUTES" -lt 5 ]; then MINUTES=5; fi
+          if [ "$MINUTES" -gt 60 ]; then MINUTES=60; fi
+          echo "AI is ON in staging for $MINUTES minutes. Test the app now. It is switched off again automatically."
+          echo "### AI is ON in staging for $MINUTES minutes. It is switched off again automatically." >> "$GITHUB_STEP_SUMMARY"
+          sleep $((MINUTES * 60))
       - name: Turn AI OFF again (always runs)
-        if: always() && steps.cf.outputs.ready == 'true' && (inputs.action == 'run-ai-smoke-staging' || inputs.action == 'run-security-smoke-staging')
+        if: always() && steps.cf.outputs.ready == 'true' && (inputs.action == 'run-ai-smoke-staging' || inputs.action == 'run-security-smoke-staging' || inputs.action == 'run-staging-ai-window')
         shell: bash
         run: |
           npx wrangler deploy --env staging 2>&1 | tail -n 5
