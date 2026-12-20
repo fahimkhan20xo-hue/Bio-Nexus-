@@ -35,7 +35,7 @@ test('ai-smoke passes twice in a row on the same server', () => {
   for (let i = 1; i <= 2; i++) {
     const r = run('scripts/ai-smoke.mjs');
     assert.equal(r.status, 0, `run ${i}:\n${r.stdout.split('\n').filter((l) => /FAIL|checks passed/.test(l)).join('\n')}`);
-    assert.match(r.stdout, /22\/22 checks passed/);
+    assert.match(r.stdout, /23\/23 checks passed/);
   }
 });
 

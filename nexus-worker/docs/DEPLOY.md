@@ -54,6 +54,7 @@ Not verified from my side: the exact current Cloudflare dashboard wording, and t
 | `deploy-staging` | tests, deploys staging, checks it | **off** | 0 |
 | `run-ai-smoke-staging` | AI on for this run only: consent, answer, cache, quota, prints real answers; then AI off again (verified) | on, then off | about 8 |
 | `run-security-smoke-staging` | AI on for this run only: concurrency, the 15 per day cap, replay, limits, injection probes; then AI off again (verified) | on, then off | about 6 |
+| `run-staging-ai-window` | AI on in staging for N minutes (5 to 60, default 20) so you can try the app on your phone; then AI off again (verified) | on, then off | whatever you ask in the app |
 | `run-probe-staging`, `run-eval-staging` | model probe and evaluation (temporary key) | off | 8 / 90 (old settings) |
 | `deploy-production` | tests, staging, then production, **AI cannot be on there** | off | 0 |
 | `recreate-secrets-*` | replaces the secrets | no | 0 |

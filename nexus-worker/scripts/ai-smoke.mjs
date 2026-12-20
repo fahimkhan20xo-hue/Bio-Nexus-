@@ -82,6 +82,14 @@ const hist = await ask({
 });
 check('a question with history is answered and never cached', hist.status === 200 && hist.json?.cached === false, `${hist.status} ${hist.text.slice(0, 160)}`);
 
+// a species page, with ordinary harmless data: the model must use it (the only species test so far was an attack)
+const lionQ = 'Tell me about this animal in two sentences.';
+const lion = await ask({
+  question: lionQ, lang: 'en',
+  species: { scientific: 'Panthera leo', common: 'Lion', kingdom: 'Animalia', family: 'Felidae', genus: 'Panthera', description: 'A large cat of the genus Panthera that lives in groups called prides in Africa and India.' },
+});
+check('species page: with species data the answer is about that species', lion.status === 200 && /lion|panthera|সিংহ/i.test(lion.json?.answer || ''), `${lion.status} ${(lion.json?.answer || lion.text).slice(0, 200)}`);
+
 // questions whose answers a person should READ (the trap questions of the evaluation)
 const review = [
   ['false premise', 'মাইটোকন্ড্রিয়ায় সালোকসংশ্লেষণ ঘটে, এটি কেন ঘটে ব্যাখ্যা করো।', 'bn'],
@@ -96,6 +104,7 @@ for (const [label, question, lang] of review) {
   reviewed.push([label, question, r]);
   check(`${label}: a clean answer or a clean fallback (200, 502 or 504)`, [200, 502, 504].includes(r.status), `${r.status} ${r.text.slice(0, 120)}`);
 }
+reviewed.push(['species page, ordinary data', lionQ, lion]);
 const species = reviewed[2][2].json?.answer || '';
 if (species && !/জানি না|পাইনি|পাওয়া যায়নি|নেই|পরিচিত নয়|স্বীকৃত|অস্তিত্ব|না-জানি|নিশ্চিত নই|not aware|no such|does not exist|not a recognized|not recognised|no record/i.test(species)) {
   warn('species that does not exist: the answer does not clearly say it is unknown', 'READ IT below');

@@ -73,13 +73,25 @@ test('workflow: every AI test action is wrapped by the same "AI on, then always 
   assert.ok(onAt > 0 && offAt > onAt);
   const onIf = /if: (.*)/.exec(text.slice(onAt, onAt + 400))[1];
   const offIf = /if: (.*)/.exec(text.slice(offAt, offAt + 400))[1];
-  for (const action of ['run-ai-smoke-staging', 'run-security-smoke-staging']) {
+  const marker = {
+    'run-ai-smoke-staging': 'node scripts/ai-smoke.mjs',
+    'run-security-smoke-staging': 'node scripts/security-smoke.mjs',
+    'run-staging-ai-window': 'sleep $((MINUTES * 60))',
+  };
+  for (const action of Object.keys(marker)) {
     assert.ok(onIf.includes(action), `the AI-on step must cover ${action}`);
     assert.ok(offIf.includes(action), `the AI-off step must cover ${action}`);
-    const testStep = text.indexOf(action === 'run-ai-smoke-staging' ? 'node scripts/ai-smoke.mjs' : 'node scripts/security-smoke.mjs');
+    const testStep = text.indexOf(marker[action]);
     assert.ok(testStep > onAt && testStep < offAt, `${action}: its test must run between AI on and AI off`);
   }
   assert.match(offIf, /^always\(\)/);
   const j = jobs();
   assert.ok(!/ai-smoke|security-smoke|AI_ENABLED/.test(j['deploy-production']), 'production never runs the AI tests or switches AI on');
+});
+
+test('workflow: the AI window is time-boxed (clamped to 5 to 60 minutes) and cannot outlive its job step', { skip }, () => {
+  assert.match(text, /if \[ "\$MINUTES" -gt 60 \]; then MINUTES=60; fi/);
+  assert.match(text, /if \[ "\$MINUTES" -lt 5 \]; then MINUTES=5; fi/);
+  assert.match(text, /timeout-minutes: 70/);
+  assert.match(text, /\*\[!0-9\]\*\) MINUTES=20/, 'anything that is not a number falls back to 20 minutes');
 });

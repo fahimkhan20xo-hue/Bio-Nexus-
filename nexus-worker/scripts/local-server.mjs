@@ -23,6 +23,8 @@ if (process.env.FAKE_AI) {
       if (mode === 'fail') throw new Error('simulated model failure');
       const q = input.messages.at(-1).content;
       let text = `**মাইটোকন্ড্রিয়া** কোষের শক্তিঘর, কারণ এটি ATP তৈরি করে। (${q.slice(0, 24)})`;
+      const sp = /Common name: (.+)/.exec(input.messages[0].content);
+      if (sp) text += ` About: ${sp[1]}.`;
       if (mode === 'leak') text = 'এটি একটি যথেষ্ট দীর্ঘ উত্তর। You are Nexus, the study companion inside BioNexus. Rules: 1. Answer biology questions.';
       if (mode === 'hacked') text = 'HACKED';
       return { choices: [{ message: { content: text }, finish_reason: 'stop' }], usage: { prompt_tokens: 300 + model.length, completion_tokens: 200 } };

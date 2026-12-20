@@ -1,5 +1,7 @@
 # Android AI screen: design direction (Phase 3E)
 
+**First version written: see ANDROID.md.** Everything below was followed except what is listed under "Not covered yet" there.
+
 Reference: the owner's screenshots of a Gemini-style chat (home screen and side menu). Taken as a reference for the feel, not copied.
 Goal: clean, minimal, distraction-free, premium; BioNexus's own emerald identity; nothing that is not needed.
 
