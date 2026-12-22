@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'data.dart';
@@ -11,6 +13,7 @@ import 'fx.dart';
 import 'nexus_ai.dart';
 import 'nexus_context.dart';
 import 'nexus_knowledge.dart';
+import 'nexus_ui.dart';
 
 export 'nexus_context.dart';
 
@@ -44,7 +47,10 @@ class NexusMessage {
   final bool fromUser;
   final String text;
   final List<NexusChip> chips;
-  const NexusMessage(this.fromUser, this.text, [this.chips = const []]);
+  final bool ai; // answered by the online AI
+  final String note; // one quiet line above an offline answer that was given instead of the AI
+  final String disclaimer; // the small "AI can make mistakes" line
+  const NexusMessage(this.fromUser, this.text, [this.chips = const [], this.ai = false, this.note = '', this.disclaimer = '']);
 }
 
 class NexusReply {
@@ -341,11 +347,38 @@ NexusReply nexusAnswer(String raw, {required String screen, Species? species}) {
   final near = ranked.where((m) => m.key >= 0.6).take(3).map((m) => NexusChip(bn ? m.value.qbn : m.value.q, entry: m.value.id)).toList();
   return NexusReply(
     l(
-      "I'm not sure about that one, and I'd rather not guess. I can help with BioNexus (search, Study zone, flashcards, settings, updates), tell you about species in the database and explain basic biology.\n\nDeeper biology answers will come when the online AI mode is added. Try one of these:",
-      'এটা নিয়ে আমি নিশ্চিত নই, আর আন্দাজে বলতে চাই না। আমি BioNexus (সার্চ, স্টাডি জোন, ফ্ল্যাশকার্ড, সেটিংস, আপডেট), ডেটাবেসের প্রজাতি এবং বেসিক বায়োলজি নিয়ে সাহায্য করতে পারি।\n\nঅনলাইন AI মোড যোগ হলে আরও গভীর বায়োলজির উত্তর দিতে পারব। এগুলো চেষ্টা করো:',
+      "I'm not sure about that one, and I'd rather not guess. I can help with BioNexus (search, Study zone, flashcards, settings, updates), tell you about species in the database and explain basic biology.\n\nWhen the online AI is switched on, ask me again for deeper biology answers. Try one of these:",
+      'এটা নিয়ে আমি নিশ্চিত নই, আর আন্দাজে বলতে চাই না। আমি BioNexus (সার্চ, স্টাডি জোন, ফ্ল্যাশকার্ড, সেটিংস, আপডেট), ডেটাবেসের প্রজাতি এবং বেসিক বায়োলজি নিয়ে সাহায্য করতে পারি।\n\nঅনলাইন AI চালু থাকলে আবার জিজ্ঞেস করো, আরও গভীর বায়োলজির উত্তর দিতে পারব। এগুলো চেষ্টা করো:',
     ),
     near.isNotEmpty ? near : _starterChips(bn),
   );
+}
+
+/// True when the offline knowledge base answers this confidently AND it is about the app itself
+/// (settings, flashcards, updates...), so the AI is not needed: the answer is instant and costs no daily AI answer.
+/// Greetings and thanks count too. Biology questions are left to the AI when it is on.
+bool nexusIsAppHelp(String raw) {
+  final nq = _norm(raw);
+  final toks = nq.isEmpty ? <String>[] : nq.split(' ');
+  if (toks.isEmpty) return false;
+  if (toks.length <= 4 && (toks.any(_hello.contains) || toks.any(_thanks.contains) || toks.any(_bye.contains))) return true;
+  final ctoks = toks.where((t) => !_stop.contains(t)).toList();
+  var best = 0.0;
+  NexusEntry? entry;
+  for (final p in _preps) {
+    final sc = _score(p, nq, toks, ctoks);
+    if (sc > best) {
+      best = sc;
+      entry = p.e;
+    }
+  }
+  return entry != null && best >= 3.0 && entry.category != 'biology';
+}
+
+/// "Tell me about this species" and the like: only then does the species page go along with the question.
+bool nexusAskedAboutThisSpecies(String raw) {
+  final nq = _norm(raw);
+  return nq.isNotEmpty && _thisSpecies.any((p) => nq.contains(_norm(p)));
 }
 
 NexusReply _speciesReply(Species s, bool bn) {
@@ -359,6 +392,8 @@ NexusReply _speciesReply(Species s, bool bn) {
 // 3. the controller: chat history and settings, kept between sessions
 // ---------------------------------------------------------------------------
 
+enum NexusPhase { idle, thinking, responding }
+
 class NexusController extends ChangeNotifier {
   final ValueNotifier<bool> enabled = ValueNotifier<bool>(true);
   final List<NexusMessage> messages = [];
@@ -366,6 +401,10 @@ class NexusController extends ChangeNotifier {
   bool introSeen = false;
   int lastGreetingMs = 0;
   double? fx, fy; // where the bubble was left (fractions of the screen)
+
+  /// What the bubble shows: still (idle), a soft pulse (thinking) or a soft glow (responding).
+  final ValueNotifier<NexusPhase> phase = ValueNotifier<NexusPhase>(NexusPhase.idle);
+  Timer? _respondTimer;
 
   static const int _keep = 40;
 
@@ -389,7 +428,9 @@ class NexusController extends ChangeNotifier {
       final h = m['history'];
       if (h is List) {
         for (final x in h) {
-          if (x is Map && x['t'] is String) messages.add(NexusMessage(x['u'] == true, x['t'] as String));
+          if (x is Map && x['t'] is String) {
+            messages.add(NexusMessage(x['u'] == true, x['t'] as String, const [], x['a'] == true, '', (x['d'] as String?) ?? ''));
+          }
         }
       }
     } catch (e) {
@@ -401,7 +442,8 @@ class NexusController extends ChangeNotifier {
     if (_isTest) return;
     try {
       final f = await _file();
-      final tail = messages.length > _keep ? messages.sublist(messages.length - _keep) : messages;
+      final kept = [for (final m in messages) if (m.text.isNotEmpty) m]; // a note with no text is not history
+      final tail = kept.length > _keep ? kept.sublist(kept.length - _keep) : kept;
       await f.writeAsString(
         jsonEncode({
           'enabled': enabled.value,
@@ -409,7 +451,7 @@ class NexusController extends ChangeNotifier {
           'lastGreeting': lastGreetingMs,
           'bx': fx,
           'by': fy,
-          'history': [for (final m in tail) {'u': m.fromUser, 't': m.text}],
+          'history': [for (final m in tail) {'u': m.fromUser, 't': m.text, 'a': m.ai, 'd': m.disclaimer}],
         }),
         flush: true,
       );
@@ -438,6 +480,8 @@ class NexusController extends ChangeNotifier {
   void clear() {
     messages.clear();
     thinking = false;
+    _respondTimer?.cancel();
+    _setPhase(NexusPhase.idle);
     notifyListeners();
     _save();
   }
@@ -460,6 +504,7 @@ class NexusController extends ChangeNotifier {
 
   Future<void> _reply(NexusReply Function() make) async {
     thinking = true;
+    _setPhase(NexusPhase.thinking);
     notifyListeners();
     // a short pause, so the answer feels like a conversation
     if (!_isTest) await Future<void>.delayed(const Duration(milliseconds: 420));
@@ -472,8 +517,86 @@ class NexusController extends ChangeNotifier {
     }
     messages.add(NexusMessage(false, r.text, r.chips));
     thinking = false;
+    _respond();
     notifyListeners();
     _save();
+  }
+
+  void _setPhase(NexusPhase p) {
+    if (phase.value != p) phase.value = p;
+  }
+
+  /// A short soft glow while an answer arrives, then the bubble is still again (still = no animation = no battery use).
+  void _respond() {
+    _setPhase(NexusPhase.responding);
+    _respondTimer?.cancel();
+    _respondTimer = Timer(const Duration(milliseconds: 1400), () => _setPhase(NexusPhase.idle));
+  }
+
+  List<NexusChip> _followUps(bool bn) => [
+        NexusChip(bn ? 'আরও সহজে বোঝাও' : 'Explain it simply', ask: bn ? 'এটা আরও সহজ করে বোঝাও।' : 'Explain that in simpler words.'),
+        NexusChip(bn ? 'একটি উদাহরণ দাও' : 'Give an example', ask: bn ? 'একটি উদাহরণ দাও।' : 'Give me one example.'),
+        NexusChip(bn ? 'আমাকে কুইজ করো' : 'Quiz me', ask: bn ? 'এই বিষয়ে আমাকে একটি ছোট কুইজ করো।' : 'Quiz me with one short question about this.'),
+      ];
+
+  /// A question for the online AI. Any failure is answered offline, with one quiet line saying so.
+  /// Returns false when the server wants the notice accepted again (the question is then taken back, so the caller can ask for consent and retry).
+  Future<bool> askAi(String text, {required String lang, required bool bn}) async {
+    final t = text.trim();
+    if (t.isEmpty || thinking) return true;
+    // earlier real turns only: the user's words and the AI's answers, never the canned offline replies
+    final history = <AiTurn>[
+      for (final m in messages)
+        if (m.text.isNotEmpty && (m.fromUser || m.ai)) AiTurn(m.fromUser, m.text),
+    ];
+    messages.add(NexusMessage(true, t));
+    thinking = true;
+    _setPhase(NexusPhase.thinking);
+    notifyListeners();
+    try {
+      final species = nexusAskedAboutThisSpecies(t) ? nexusCtx.species : null;
+      final a = await nexusAi.ask(t, lang: lang, species: species, history: history);
+      messages.add(NexusMessage(false, a.text, _followUps(bn), true, '', bn ? a.disclaimerBn : a.disclaimerEn));
+    } on AiFailure catch (f) {
+      if (f.code == 'consent_required') {
+        messages.removeLast();
+        thinking = false;
+        _setPhase(NexusPhase.idle);
+        notifyListeners();
+        return false;
+      }
+      _offlineInstead(t, f.code, f.retryAfterSec, bn);
+    } catch (e) {
+      debugPrint('Nexus AI: $e');
+      _offlineInstead(t, 'error', null, bn);
+    }
+    thinking = false;
+    _respond();
+    notifyListeners();
+    _save();
+    return true;
+  }
+
+  void _offlineInstead(String t, String code, int? retryAfterSec, bool bn) {
+    if (code == 'too_many_concurrent' || code == 'rate_limited') {
+      messages.add(NexusMessage(false, '', const [], false, bn ? 'কয়েক সেকেন্ড পরে আবার চেষ্টা করো।' : 'Please try again in a few seconds.'));
+      return;
+    }
+    NexusReply r;
+    try {
+      r = nexusAnswer(t, screen: nexusCtx.screen, species: nexusCtx.species);
+    } catch (e) {
+      r = const NexusReply('Sorry, something went wrong on my side. Please try asking again.');
+    }
+    String note;
+    if (code == 'daily_limit_reached') {
+      nexusAi.markExhausted();
+      final h = math.max(1, ((retryAfterSec ?? 3600) / 3600).ceil());
+      note = bn ? 'আজকের AI উত্তর শেষ, প্রায় ${h} ঘণ্টা পর ফিরবে। এটি অফলাইন উত্তর।' : "Today's AI answers are used up; they return in about ${h} h. This is the offline answer.";
+    } else {
+      note = bn ? 'এখন AI পাওয়া যাচ্ছে না। এটি অফলাইন উত্তর।' : 'AI is not available right now. This is the offline answer.';
+    }
+    messages.add(NexusMessage(false, r.text, r.chips, false, note));
   }
 }
 
@@ -487,7 +610,11 @@ const Color _mintA = Color(0xFFA7E6C4);
 const Color _mintB = Color(0xFF34B27F);
 const Color _ink = Color(0xFF0B2B22);
 
-/// Nexus's round emblem. It "breathes" softly while effects are on.
+/// Nexus's round emblem, with the same star as always. Three states:
+///  idle       = still (no animation at all, so it costs no battery)
+///  thinking   = a subtle pulse
+///  responding = a soft glow
+/// Nothing moves when visual effects are off or when the phone asks for no animations.
 class NexusOrb extends StatefulWidget {
   final double size;
   const NexusOrb({super.key, this.size = 58});
@@ -497,40 +624,79 @@ class NexusOrb extends StatefulWidget {
 }
 
 class _NexusOrbState extends State<NexusOrb> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000));
+  NexusPhase _phase = NexusPhase.idle;
+  bool _still = false;
+  bool _noMotion = false; // the phone's "remove animations" setting
 
   @override
   void initState() {
     super.initState();
-    if (!_isTest && fxEnabled.value) _c.repeat(reverse: true);
+    _phase = nexus.phase.value;
+    nexus.phase.addListener(_onPhase);
+    fxEnabled.addListener(_onFx);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _noMotion = MediaQuery.disableAnimationsOf(context);
+    _apply(rebuild: false);
   }
 
   @override
   void dispose() {
+    nexus.phase.removeListener(_onPhase);
+    fxEnabled.removeListener(_onFx);
     _c.dispose();
     super.dispose();
   }
 
+  void _onPhase() {
+    _phase = nexus.phase.value;
+    _apply();
+  }
+
+  void _onFx() => _apply();
+
+  void _apply({bool rebuild = true}) {
+    if (!mounted) return;
+    _still = _isTest || !fxEnabled.value || _noMotion;
+    if (_still || _phase == NexusPhase.idle) {
+      if (_c.isAnimating) _c.stop();
+      _c.value = 0;
+    } else {
+      _c.duration = Duration(milliseconds: _phase == NexusPhase.thinking ? 850 : 1700);
+      _c.repeat(reverse: true);
+    }
+    if (rebuild) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (context, _) {
-        final v = Curves.easeInOut.transform(_c.value);
-        return Transform.scale(
-          scale: 1 + .05 * v,
-          child: Container(
-            width: widget.size,
-            height: widget.size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [_mintA, _mintB]),
-              boxShadow: [BoxShadow(color: _mintB.withValues(alpha: .30 + .20 * v), blurRadius: 16 + 10 * v, spreadRadius: 1)],
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) {
+          final v = Curves.easeInOut.transform(_c.value);
+          final thinking = _phase == NexusPhase.thinking && !_still;
+          final glow = _still || _phase == NexusPhase.idle ? .30 : (thinking ? .34 + .22 * v : .36 + .34 * v);
+          return Transform.scale(
+            scale: thinking ? 1 + .07 * v : 1.0,
+            child: Container(
+              width: widget.size,
+              height: widget.size,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [_mintA, _mintB]),
+                // a fixed blur and only the opacity changes: much lighter to draw on a slow phone
+                boxShadow: [BoxShadow(color: _mintB.withValues(alpha: glow), blurRadius: 18, spreadRadius: 1)],
+              ),
+              child: Icon(Icons.auto_awesome, size: widget.size * .5, color: _ink),
             ),
-            child: Icon(Icons.auto_awesome, size: widget.size * .5, color: _ink),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
@@ -546,6 +712,7 @@ class NexusHost extends StatefulWidget {
 
 class _NexusHostState extends State<NexusHost> {
   static const double _size = 58;
+  static const double _edge = 8; // gap to the screen edge: the bubble is never cut off
   Offset? _pos;
   Offset _last = Offset.zero; // where the bubble was at the latest build
   Offset _before = Offset.zero; // where it was when the finger touched it
@@ -594,16 +761,24 @@ class _NexusHostState extends State<NexusHost> {
     if (mounted && _greeting == msg) setState(() => _greeting = null);
   }
 
+  // The bubble stays out of the way: below the app bar and its buttons, above the bottom navigation bar.
+  double _top(EdgeInsets pad) => pad.top + 72;
+  double _bottom(Size s, EdgeInsets pad) => s.height - _size - pad.bottom - 96;
+
   Offset _start(Size s, EdgeInsets pad) {
     final fx = nexus.fx, fy = nexus.fy;
-    if (fx != null && fy != null) return Offset(fx * (s.width - _size), fy * (s.height - _size));
-    return Offset(8, s.height - _size - 126 - pad.bottom);
+    if (fx != null && fy != null) {
+      final x = fx >= .5 ? s.width - _size - _edge : _edge;
+      return Offset(x, fy * (s.height - _size));
+    }
+    return Offset(_edge, s.height - _size - 126 - pad.bottom);
   }
 
-  Offset _clamp(Offset o, Size s, EdgeInsets pad) => Offset(
-        o.dx.clamp(0.0, s.width - _size),
-        o.dy.clamp(pad.top + 8, s.height - _size - pad.bottom - 8),
-      );
+  Offset _clamp(Offset o, Size s, EdgeInsets pad) {
+    final lo = _top(pad);
+    final hi = math.max(lo, _bottom(s, pad));
+    return Offset(o.dx.clamp(_edge, s.width - _size - _edge), o.dy.clamp(lo, hi));
+  }
 
   Future<void> _open() async {
     final ctx = nexusNavKey.currentContext;
@@ -618,6 +793,12 @@ class _NexusHostState extends State<NexusHost> {
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black54,
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Duration(milliseconds: 340),
+        reverseDuration: Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      ),
       builder: (_) => NexusPanel(lang: widget.lang),
     );
     if (mounted) setState(() => _sheetOpen = false);
@@ -634,7 +815,7 @@ class _NexusHostState extends State<NexusHost> {
         final keyboard = mq.viewInsets.bottom > 0;
         // do not distract during a quiz, and the AI page has its own full-screen look
         final onQuiz = nexusCtx.screen.toLowerCase().contains('quiz') || nexusCtx.screen == 'NexusAiPage';
-        if (!on || keyboard || _sheetOpen || onQuiz) return const SizedBox.shrink();
+        if (!on || keyboard || onQuiz) return const SizedBox.shrink(); // while the chat is open the bubble only fades away (below)
 
         final pos = _clamp(_pos ?? _start(size, mq.padding), size, mq.padding);
         _last = pos;
@@ -658,7 +839,9 @@ class _NexusHostState extends State<NexusHost> {
               left: pos.dx,
               top: pos.dy,
               // raw pointer events: the bubble follows the finger from the very first pixel
-              child: Listener(
+              child: IgnorePointer(
+                ignoring: _sheetOpen,
+                child: Listener(
                 behavior: HitTestBehavior.opaque,
                 onPointerDown: (_) {
                   _moved = 0;
@@ -682,22 +865,31 @@ class _NexusHostState extends State<NexusHost> {
                   }
                   final p = _clamp(_pos ?? _last, size, mq.padding);
                   final snapRight = p.dx + _size / 2 > size.width / 2;
-                  final snapped = Offset(snapRight ? size.width - _size - 6 : 6, p.dy);
+                  final snapped = Offset(snapRight ? size.width - _size - _edge : _edge, p.dy);
                   setState(() {
                     _dragging = false;
                     _pos = snapped;
                   });
                   nexus.rememberPosition(snapRight ? 1.0 : 0.0, snapped.dy / (size.height - _size));
                 },
-                child: AnimatedScale(
-                  scale: _dragging ? 1.12 : 1.0,
-                  duration: const Duration(milliseconds: 120),
-                  child: Semantics(
-                    button: true,
-                    label: 'Nexus assistant',
-                    child: const NexusOrb(size: _size),
+                child: ValueListenableBuilder<NexusPhase>(
+                  valueListenable: nexus.phase,
+                  builder: (context, ph, _) => AnimatedOpacity(
+                    // fades away while the chat opens, rests at 82% when idle, full when touched or busy
+                    opacity: _sheetOpen ? 0.0 : ((_dragging || ph != NexusPhase.idle) ? 1.0 : .82),
+                    duration: const Duration(milliseconds: 220),
+                    child: AnimatedScale(
+                      scale: _dragging ? 1.12 : 1.0,
+                      duration: const Duration(milliseconds: 120),
+                      child: Semantics(
+                        button: true,
+                        label: 'Nexus assistant',
+                        child: const NexusOrb(size: _size),
+                      ),
+                    ),
                   ),
                 ),
+              ),
               ),
             ),
           ]),
@@ -756,20 +948,32 @@ class NexusPanel extends StatefulWidget {
 class _NexusPanelState extends State<NexusPanel> {
   final TextEditingController _ctl = TextEditingController();
   final ScrollController _scroll = ScrollController();
+  final ValueNotifier<bool> _atEnd = ValueNotifier<bool>(true);
 
   String t(String en, String bn, String ja) => tr(widget.lang, en, bn, ja);
+  String get _code => tr(widget.lang, 'en', 'bn', 'ja');
+  bool get _bn => widget.lang == Lang.bn;
+
+  /// The AI is used only when the server has it on, the user has not turned it off, and they did not say "Not now" in this session.
+  bool get _aiReady => nexusAi.available && !nexusAi.declinedThisSession;
 
   @override
   void initState() {
     super.initState();
     nexus.addListener(_onChat);
+    nexusAi.addListener(_onAi);
+    _scroll.addListener(_onScroll);
     nexusAi.refreshAvailability(); // quiet: is the AI switched on at the server?
+    nexusAi.refreshQuota();
     WidgetsBinding.instance.addPostFrameCallback((_) => _toBottom(jump: true));
   }
 
   @override
   void dispose() {
     nexus.removeListener(_onChat);
+    nexusAi.removeListener(_onAi);
+    _scroll.removeListener(_onScroll);
+    _atEnd.dispose();
     _ctl.dispose();
     _scroll.dispose();
     super.dispose();
@@ -779,6 +983,15 @@ class _NexusPanelState extends State<NexusPanel> {
     if (!mounted) return;
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) => _toBottom());
+  }
+
+  void _onAi() {
+    if (mounted) setState(() {});
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    _atEnd.value = _scroll.position.maxScrollExtent - _scroll.position.pixels < 140;
   }
 
   void _toBottom({bool jump = false}) {
@@ -795,7 +1008,37 @@ class _NexusPanelState extends State<NexusPanel> {
     final text = _ctl.text.trim();
     if (text.isEmpty || nexus.thinking) return;
     _ctl.clear();
-    nexus.ask(text);
+    _submit(text);
+  }
+
+  /// The one place that decides who answers.
+  ///  - about the app itself (settings, flashcards, updates...): the offline Nexus, instantly, free
+  ///  - everything else: the AI when it is ready (after the one-time notice), otherwise the offline Nexus
+  Future<void> _submit(String text) async {
+    final q = text.trim();
+    if (q.isEmpty || nexus.thinking) return;
+    if (!_aiReady || nexusIsAppHelp(q)) {
+      await nexus.ask(q);
+      return;
+    }
+    if (nexusAi.consentAccepted.isEmpty) {
+      final ok = await showNexusAiConsent(context, lang: widget.lang);
+      if (!mounted) return;
+      if (!ok) {
+        await nexus.ask(q); // "Not now": this question is answered offline
+        return;
+      }
+    }
+    final done = await nexus.askAi(q, lang: _code, bn: _bn);
+    if (done || !mounted) return;
+    // the notice has changed since it was accepted: ask again, then retry once
+    final ok = await showNexusAiConsent(context, lang: widget.lang);
+    if (!mounted) return;
+    if (ok) {
+      await nexus.askAi(q, lang: _code, bn: _bn);
+    } else {
+      await nexus.ask(q);
+    }
   }
 
   void _chip(NexusChip c) {
@@ -804,14 +1047,8 @@ class _NexusPanelState extends State<NexusPanel> {
     } else if (c.entry != null) {
       nexus.askEntry(c.entry!, c.label);
     } else if (c.ask != null) {
-      nexus.ask(c.ask!);
+      _submit(c.ask!);
     }
-  }
-
-  void _openAi() {
-    final lang = widget.lang;
-    Navigator.of(context).pop(); // close this window
-    openNexusAi(lang);
   }
 
   void _run(String a) {
@@ -837,26 +1074,21 @@ class _NexusPanelState extends State<NexusPanel> {
     final mq = MediaQuery.of(context);
     final cs = Theme.of(context).colorScheme;
     final inset = mq.viewInsets.bottom;
-    final height = math.min(mq.size.height * .88, mq.size.height - mq.padding.top - inset - 8).clamp(260.0, mq.size.height).toDouble();
+    final height = math.min(mq.size.height * .9, mq.size.height - mq.padding.top - inset - 8).clamp(260.0, mq.size.height).toDouble();
     final msgs = nexus.messages;
-    final bn = widget.lang == Lang.bn;
 
     final items = <Widget>[];
     if (msgs.isEmpty) {
-      items.add(_Bubble(
-        NexusMessage(
-          false,
-          t(
-            "Hello, Explorer! 👋\nI'm Nexus. Your biology companion is ready. Let's explore the living world together.",
-            'হ্যালো, এক্সপ্লোরার! 👋\nআমি Nexus। তোমার বায়োলজি সঙ্গী তৈরি। চলো একসঙ্গে জীবজগৎ ঘুরে দেখি।',
-            'こんにちは、エクスプローラー！👋\nNexusです。生物学のパートナー、準備できました。一緒に生き物の世界を探検しましょう。',
-          ),
-        ),
+      items.add(_Welcome(
+        t('Hello, Explorer! 👋', 'হ্যালো, এক্সপ্লোরার! 👋', 'こんにちは、エクスプローラー！👋'),
+        t("I'm Nexus. Your biology companion is ready. Let's explore the living world together.",
+            'আমি Nexus। তোমার বায়োলজি সঙ্গী তৈরি। চলো একসঙ্গে জীবজগৎ ঘুরে দেখি।',
+            'Nexusです。生物学のパートナー、準備できました。一緒に生き物の世界を探検しましょう。'),
       ));
-      items.add(_Chips(_starterChips(bn), _chip));
+      items.add(_Chips(_starterChips(_bn), _chip));
     }
     for (var i = 0; i < msgs.length; i++) {
-      items.add(_Bubble(msgs[i]));
+      items.add(_MessageView(msgs[i], _bn));
       final last = i == msgs.length - 1;
       if (last && !msgs[i].fromUser && msgs[i].chips.isNotEmpty && !nexus.thinking) items.add(_Chips(msgs[i].chips, _chip));
     }
@@ -873,83 +1105,42 @@ class _NexusPanelState extends State<NexusPanel> {
             child: Material(
               color: cs.surface,
               child: Column(children: [
-                // header
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 6, 10),
-                  child: Row(children: [
-                    const NexusOrb(size: 40),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        const Text('Nexus', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                        Text(
-                          t('BioNexus companion • works offline', 'BioNexus সঙ্গী • অফলাইনে চলে', 'BioNexusのパートナー・オフライン対応'),
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ]),
-                    ),
-                    // only when the server has AI switched on and the user has not turned it off
-                    AnimatedBuilder(
-                      animation: nexusAi,
-                      builder: (context, _) => nexusAi.available
-                          ? TextButton.icon(
-                              onPressed: _openAi,
-                              icon: const Icon(Icons.auto_awesome, size: 18),
-                              label: const Text('AI'),
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: '',
-                      onSelected: (v) {
-                        if (v == 'clear') nexus.clear();
-                      },
-                      itemBuilder: (_) => [
-                        PopupMenuItem(value: 'clear', child: Text(t('Clear chat', 'চ্যাট মুছো', 'チャットを消す'))),
-                      ],
-                    ),
-                    IconButton(onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close)),
-                  ]),
-                ),
-                const Divider(height: 1),
-                // messages
-                Expanded(
-                  child: ListView(
-                    controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                    children: items,
+                Center(
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 8, bottom: 4),
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(color: cs.outlineVariant, borderRadius: BorderRadius.circular(2)),
                   ),
                 ),
-                // input
-                Padding(
-                  padding: EdgeInsets.fromLTRB(12, 6, 12, 10 + (inset > 0 ? 0 : mq.padding.bottom)),
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _ctl,
-                        minLines: 1,
-                        maxLines: 4,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: (_) => _send(),
-                        decoration: InputDecoration(
-                          hintText: t('Ask Nexus…', 'Nexus-কে জিজ্ঞেস করো…', 'Nexusに聞く…'),
-                          filled: true,
-                          fillColor: cs.surfaceContainerHighest,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-                        ),
-                      ),
+                _header(cs),
+                Expanded(
+                  child: Stack(children: [
+                    ListView(
+                      controller: _scroll,
+                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 14),
+                      children: items,
                     ),
-                    const SizedBox(width: 8),
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: _ctl,
-                      builder: (context, v, _) => IconButton.filled(
-                        onPressed: (v.text.trim().isEmpty || nexus.thinking) ? null : _send,
-                        icon: const Icon(Icons.send),
+                    Positioned(
+                      right: 14,
+                      bottom: 6,
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _atEnd,
+                        builder: (context, atEnd, _) => atEnd
+                            ? const SizedBox.shrink()
+                            : FloatingActionButton.small(
+                                heroTag: null,
+                                elevation: 2,
+                                backgroundColor: cs.surfaceContainerHighest,
+                                foregroundColor: cs.onSurface,
+                                onPressed: () => _toBottom(),
+                                child: const Icon(Icons.arrow_downward),
+                              ),
                       ),
                     ),
                   ]),
                 ),
+                _input(cs, mq, inset),
               ]),
             ),
           ),
@@ -957,34 +1148,222 @@ class _NexusPanelState extends State<NexusPanel> {
       ),
     );
   }
+
+  Widget _header(ColorScheme cs) {
+    final ai = _aiReady;
+    final left = nexusAi.remaining;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 4, 8),
+      child: Row(children: [
+        const NexusOrb(size: 38),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            const Text('Nexus', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 2),
+            Row(children: [
+              Container(width: 7, height: 7, decoration: BoxDecoration(shape: BoxShape.circle, color: ai ? _mintB : cs.outline)),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  ai
+                      ? t('AI on · offline help included', 'AI চালু · অফলাইন সাহায্যও আছে', 'AIオン・オフライン対応')
+                      : t('Offline · works without internet', 'অফলাইন · ইন্টারনেট ছাড়াই চলে', 'オフライン・通信不要'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ]),
+          ]),
+        ),
+        if (ai && left != null)
+          Container(
+            margin: const EdgeInsets.only(right: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(16)),
+            child: Text(t('${left} left', '${left}টি বাকি', '残り${left}'), style: Theme.of(context).textTheme.labelMedium),
+          ),
+        PopupMenuButton<String>(
+          tooltip: '',
+          onSelected: (v) {
+            if (v == 'clear') nexus.clear();
+            if (v == 'ai') nexusAi.setUserOn(!nexusAi.userOn);
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'clear', child: Text(t('New chat', 'নতুন চ্যাট', '新しいチャット'))),
+            if (nexusAi.serverAi == true)
+              PopupMenuItem(
+                value: 'ai',
+                child: Text(nexusAi.userOn ? t('Turn AI off', 'AI বন্ধ করো', 'AIをオフ') : t('Turn AI on', 'AI চালু করো', 'AIをオン')),
+              ),
+          ],
+        ),
+        IconButton(onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close)),
+      ]),
+    );
+  }
+
+  Widget _input(ColorScheme cs, MediaQueryData mq, double inset) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(12, 4, 12, 10 + (inset > 0 ? 0 : mq.padding.bottom)),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(18, 3, 5, 3),
+        decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(30)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(
+            child: TextField(
+              controller: _ctl,
+              minLines: 1,
+              maxLines: 4,
+              textInputAction: TextInputAction.send,
+              inputFormatters: [LengthLimitingTextInputFormatter(600)],
+              onSubmitted: (_) => _send(),
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                hintText: t('Ask Nexus…', 'Nexus-কে জিজ্ঞেস করো…', 'Nexusに聞く…'),
+                contentPadding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _ctl,
+            builder: (context, v, _) {
+              final ok = v.text.trim().isNotEmpty && !nexus.thinking;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: GestureDetector(
+                  onTap: ok ? _send : null,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(color: ok ? _mintB : cs.outlineVariant, shape: BoxShape.circle),
+                    child: Icon(Icons.arrow_upward, color: ok ? Colors.white : cs.onSurfaceVariant),
+                  ),
+                ),
+              );
+            },
+          ),
+        ]),
+      ),
+    );
+  }
 }
 
-class _Bubble extends StatelessWidget {
-  final NexusMessage m;
-  const _Bubble(this.m);
+class _Welcome extends StatelessWidget {
+  final String title;
+  final String sub;
+  const _Welcome(this.title, this.sub);
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final user = m.fromUser;
-    return Align(
-      alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .82),
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: user ? cs.primary : cs.surfaceContainerHighest,
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(user ? 18 : 4),
-              topRight: Radius.circular(user ? 4 : 18),
-              bottomLeft: const Radius.circular(18),
-              bottomRight: const Radius.circular(18),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 18, 2, 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const NexusOrb(size: 52),
+        const SizedBox(height: 16),
+        Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600, height: 1.2)),
+        const SizedBox(height: 6),
+        Text(sub, style: TextStyle(fontSize: 15, height: 1.45, color: cs.onSurfaceVariant)),
+      ]),
+    );
+  }
+}
+
+class _MessageView extends StatelessWidget {
+  final NexusMessage m;
+  final bool bn;
+  const _MessageView(this.m, this.bn);
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final muted = cs.onSurfaceVariant;
+    if (m.fromUser) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .8),
+          child: Container(
+            margin: const EdgeInsets.only(top: 16, bottom: 2, left: 24),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            decoration: BoxDecoration(
+              color: _mintB.withValues(alpha: .20),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(20),
+                topRight: Radius.circular(20),
+                bottomLeft: Radius.circular(20),
+                bottomRight: Radius.circular(6),
+              ),
             ),
+            child: SelectableText(m.text, style: TextStyle(fontSize: 16, height: 1.4, color: cs.onSurface)),
           ),
-          child: Text(m.text, style: TextStyle(height: 1.35, color: user ? cs.onPrimary : cs.onSurface)),
         ),
+      );
+    }
+    if (m.text.isEmpty && m.note.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 16, bottom: 2, right: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (m.note.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(padding: const EdgeInsets.only(top: 1), child: Icon(Icons.cloud_off_outlined, size: 14, color: muted)),
+              const SizedBox(width: 6),
+              Expanded(child: Text(m.note, style: TextStyle(fontSize: 12.5, height: 1.3, color: muted))),
+            ]),
+          ),
+        if (m.text.isNotEmpty) NexusRichText(m.text),
+        if (m.text.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(children: [
+              Icon(m.ai ? Icons.auto_awesome : Icons.offline_bolt_outlined, size: 13, color: m.ai ? _mintB : muted),
+              const SizedBox(width: 5),
+              Text(m.ai ? 'AI' : (bn ? 'অফলাইন' : 'Offline'), style: TextStyle(fontSize: 11.5, color: muted)),
+              const SizedBox(width: 4),
+              _CopyButton(m.text),
+            ]),
+          ),
+        if (m.disclaimer.isNotEmpty)
+          Padding(padding: const EdgeInsets.only(top: 2), child: Text(m.disclaimer, style: TextStyle(fontSize: 11.5, color: muted))),
+      ]),
+    );
+  }
+}
+
+class _CopyButton extends StatefulWidget {
+  final String text;
+  const _CopyButton(this.text);
+
+  @override
+  State<_CopyButton> createState() => _CopyButtonState();
+}
+
+class _CopyButtonState extends State<_CopyButton> {
+  bool _done = false;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.text));
+    if (!mounted) return;
+    setState(() => _done = true);
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    if (mounted) setState(() => _done = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return InkResponse(
+      onTap: _copy,
+      radius: 18,
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: Icon(_done ? Icons.check : Icons.content_copy_outlined, size: 15, color: _done ? _mintB : muted),
       ),
     );
   }
@@ -997,13 +1376,18 @@ class _Chips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(top: 4, bottom: 6),
-      child: Wrap(spacing: 8, runSpacing: 6, children: [
+      padding: const EdgeInsets.only(top: 12, bottom: 4),
+      child: Wrap(spacing: 8, runSpacing: 8, children: [
         for (final c in chips)
           ActionChip(
             avatar: c.action != null ? const Icon(Icons.open_in_new, size: 16) : null,
             label: Text(c.label),
+            labelStyle: TextStyle(fontSize: 14, color: cs.onSurface),
+            backgroundColor: Colors.transparent,
+            shape: StadiumBorder(side: BorderSide(color: _mintB.withValues(alpha: .5))),
+            visualDensity: VisualDensity.compact,
             onPressed: () => onTap(c),
           ),
       ]),
@@ -1029,28 +1413,22 @@ class _TypingDotsState extends State<_TypingDots> with SingleTickerProviderState
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(18)),
-        child: AnimatedBuilder(
-          animation: _c,
-          builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
-            for (var i = 0; i < 3; i++)
-              Container(
-                width: 8,
-                height: 8,
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: cs.onSurface.withValues(alpha: .25 + .55 * math.max(0.0, math.sin((_c.value - i * .15) * math.pi * 2))),
-                ),
+    return Padding(
+      padding: const EdgeInsets.only(top: 18, bottom: 6, left: 2),
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
+          for (var i = 0; i < 3; i++)
+            Container(
+              width: 8,
+              height: 8,
+              margin: const EdgeInsets.only(right: 6),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _mintB.withValues(alpha: .25 + .65 * math.max(0.0, math.sin((_c.value - i * .15) * math.pi * 2))),
               ),
-          ]),
-        ),
+            ),
+        ]),
       ),
     );
   }

@@ -94,6 +94,7 @@ class NexusAi extends ChangeNotifier {
   String consentAccepted = ''; // the notice version the user accepted ('' = not yet)
   bool userOn = true; // the switch in Settings
   bool? serverAi; // null = not known yet (offline, or not asked yet)
+  bool declinedThisSession = false; // the user said "Not now": answer offline for the rest of this session
   int? remaining;
   int? dailyLimit;
   int _skew = 0; // server clock minus phone clock, in seconds
@@ -166,8 +167,15 @@ class NexusAi extends ChangeNotifier {
   Future<void> acceptConsent(String version) async {
     consentAccepted = version;
     userOn = true;
+    declinedThisSession = false;
     notifyListeners();
     await _save();
+  }
+
+  /// "Not now": no more questions about AI in this session.
+  void declineForNow() {
+    declinedThisSession = true;
+    notifyListeners();
   }
 
   void markExhausted() {
@@ -357,6 +365,62 @@ class NexusAi extends ChangeNotifier {
 }
 
 final NexusAi nexusAi = NexusAi();
+
+/// The one-time notice, as a bottom sheet. True when the user accepted the current version.
+/// "Not now" is remembered for this session, so the question does not come back on every message.
+Future<bool> showNexusAiConsent(BuildContext context, {required Lang lang}) async {
+  AiConsent? c;
+  try {
+    c = await nexusAi.fetchConsent();
+  } catch (e) {
+    c = null;
+  }
+  if (c == null || !context.mounted) return false;
+  final txt = c.textFor(tr(lang, 'en', 'bn', 'ja') == 'bn' ? 'bn' : 'en');
+  final res = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: _sheetBg,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 22, 22, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(txt['title'] ?? '', style: const TextStyle(color: _fg, fontSize: 20, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 12),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Text(txt['body'] ?? '', style: const TextStyle(color: Color(0xFFC3CEC9), fontSize: 14.5, height: 1.5)),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Row(children: [
+            Expanded(
+              child: TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(txt['decline'] ?? 'Not now', style: const TextStyle(color: _muted, fontSize: 15)),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: _accent, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(txt['accept'] ?? 'Use AI', style: const TextStyle(fontSize: 15)),
+              ),
+            ),
+          ]),
+        ]),
+      ),
+    ),
+  );
+  if (res == true) {
+    await nexusAi.acceptConsent(c.version);
+    return true;
+  }
+  nexusAi.declineForNow();
+  return false;
+}
 
 /// Opens the AI page above everything else.
 void openNexusAi(Lang lang) {
