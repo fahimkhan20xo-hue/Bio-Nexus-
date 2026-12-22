@@ -1,35 +1,50 @@
-# Android: Nexus AI in the app (Phase 3E, first version)
+# Android: one Nexus chat (offline + AI together)
 
-**Status: written, NOT compiled.** The assistant has no Flutter or Dart here, so the code was only read through carefully
-(brackets checked, the two compile risks found by reading were fixed). The first GitHub build is the real compile test.
-If it fails, send the error lines and it is fixed.
+**Status: written, NOT compiled.** The assistant has no Flutter or Dart here, so the Dart code was read through carefully
+(brackets balanced, two typos and several compile risks found by reading were fixed). The first GitHub build is the real compile test.
+If it fails, send the error lines.
+
+## What the user sees now: ONE chat
+The floating bubble opens one chat window. There is no separate AI page and no "AI" button any more.
+The chat decides by itself who answers (`_submit` in `lib/nexus.dart`):
+| the question is... | who answers |
+|---|---|
+| about the app itself (settings, flashcards, updates, greetings...) and the offline knowledge base is confident (score 3.0 or more, not a biology entry) | the **offline Nexus**, instantly, and it does not use a daily AI answer |
+| anything else, AI switched on at the server, not turned off by the user, notice accepted | the **AI** |
+| anything else, AI not available, or the user said "Not now" this session | the **offline Nexus** |
+| the AI fails, is slow, busy or out of its daily answers | the **offline Nexus**, with one quiet line saying so |
+The header says which mode is live: "AI on · offline help included" or "Offline · works without internet". Every answer is labelled AI or Offline.
+Chips and actions of the offline Nexus (open Flashcards, open a species, switch tab) work exactly as before.
 
 ## Files (upload to `lib/`)
-| file | what changed |
+| file | change |
 |---|---|
-| `lib/nexus_ai.dart` | **new**: the client (install id, token, consent, quota, ask), the Gemini-style page, the consent sheet |
-| `lib/nexus.dart` | 22 lines: imports the new file, an "AI" button in the Nexus chat window header (shown only when AI is available), the floating bubble hides on the AI page |
-| `lib/main.dart` | 19 lines: imports the new file, loads the AI choices at start, one Settings switch "AI answers (online)" (shown only when the server has AI on) |
-No new packages: it uses `http` and `path_provider`, which the app already has.
-`whats_new.dart` is deliberately **not** changed: AI is not announced because it is not launched.
+| `nexus_ui.dart` | **new**: draws an answer, with real tables (they scroll sideways) and select/copy |
+| `nexus.dart` | the bubble (3 states), the host (safe zone, fade, smoother open/close), the controller (AI routing, fallback), the chat window (redesigned). Engine, knowledge base, hooks and storage are untouched |
+| `nexus_ai.dart` | the AI client as before, plus a reusable notice sheet and the "Not now" memory. `NexusAiPage` is no longer opened by anything (it can be deleted later) |
+`main.dart`, `whats_new.dart` and the packages are unchanged.
 
-## How it behaves
-- **Nothing is sent unless all four are true:** the server says AI is on (`GET /v1/health`), the user has not turned it off in Settings, the user accepted the current notice, and the user pressed send.
-- **AI off on the server (today's default):** the "AI" button and the Settings switch are not shown at all. Shipping the app launches nothing.
-- **Consent:** one bottom sheet before the first AI question, with the text from `GET /v1/consent` (so the app and the server never disagree). If the notice changes, the server answers `consent_required` and the sheet appears again.
-- **Failure of any kind** (offline, slow, busy, empty answer, budget used up): the offline Nexus answers, with one quiet line saying so. The daily limit shows the offline answer and says when AI returns.
-- **The chat stays on the phone.** Only the last 4 messages (400 characters each) go with a question, and only the species data of the page you are on (and you can remove that with the small chip).
-- **No secret in the app.** Only the address of the Nexus API (`kNexusApi`, top of `nexus_ai.dart`). The install id and the 30-day token live in the app's private folder.
+## The bubble
+- Same star (`auto_awesome`) and colours.
+- **Idle: completely still** (no animation running at all: before this it animated all the time). **Thinking: a subtle pulse. Responding: a soft glow** for about 1.4 s. Nothing animates when "visual effects" are off or the phone's "remove animations" is on. The glow has a fixed blur and only its opacity changes (cheap on slow phones).
+- Kept out of the way: at least 72 px below the top (app bar buttons), 96 px above the bottom (navigation bar), 8 px from the side edges, so it is never cut off. These numbers were read from one screenshot and may need a small tune.
+- Rests at 82% opacity, full when touched or busy, and fades out while the chat opens and back in when it closes.
+
+## The chat window
+Drag handle; header with the star (it shows the same three states), live status, "N left" chip when AI is on, a menu (New chat, Turn AI on/off) and close; AI answers as plain full-width text, your messages in a soft emerald bubble; follow-up chips under an AI answer (Explain it simply, Give an example, Quiz me); a copy button on every answer; a scroll-to-bottom button; the same pill input as the AI page. It follows the app's light/dark theme. History is kept as before (last 40 messages, on the phone only); AI answers are remembered as AI answers.
+The sheet opens in 340 ms and closes in 240 ms with an ease curve.
+
+## Fixed from the first phone test
+- Markdown **tables** were shown as rows of `|` bars: now real tables.
+- `$g$`, `$n$`, `$N$` showed the dollar signs: the Worker cleaner now drops them.
+- The AI spoke formally ("আপনি") to a student who wrote "তুমি": the prompt now asks for "তুমি", Bengali always in Bengali script, plain text, tables of at most 4 columns, no LaTeX.
+- The offline Nexus still said "online AI will come later": reworded.
+
+## Not built (deliberately)
+Microphone, share, "regenerate", thumbs up/down (no place on the server to send them to), a setting to force a reply language, a list of old chats. All of them can be added; the chat history is on the phone, one conversation.
 
 ## The address
-`kNexusApi` points at **staging** (`nexus-api-staging...workers.dev`) because production has not been deployed. When production is deployed and approved, change that one line.
+`kNexusApi` (top of `nexus_ai.dart`) points at staging. When production is approved and deployed, change that one line.
 
-## Testing AI on your phone (time-boxed)
-AI is off in staging. To try the app with AI:
-1. Actions, Nexus API (Cloudflare Worker), Run workflow, **`run-staging-ai-window`**, minutes `20` (5 to 60).
-2. While the run is on its waiting step, use the app: open the Nexus bubble, tap **AI**, accept the notice, ask.
-3. When the time is up, or if you cancel the run, AI is switched **off again** and the run checks it (`aiEnabled:false`).
-Staging then answers `ai_disabled` and the app hides the AI button by itself.
-
-## Not covered yet
-Chat history is not saved between visits (on purpose, privacy). No microphone, no attachments, no side menu. Japanese users see the English notice text (the server has English and Bengali). A user-facing "report a wrong answer" is not built.
+## Testing AI on your phone
+`run-staging-ai-window` (minutes 20): AI is on in staging for that time, then off again, verified. It also deploys the current Worker code, so the new prompt and cleaner come with it.

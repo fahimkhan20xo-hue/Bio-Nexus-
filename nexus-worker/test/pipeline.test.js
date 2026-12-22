@@ -394,3 +394,14 @@ test('sanitize: an ordinary sentence that says "reference data" is NOT cut; a co
   assert.equal(sanitizeAnswer('বাক্য একটি। The user is looking at this species page in the app.').text, 'বাক্য একটি।');
   assert.equal(sanitizeAnswer('বাক্য একটি। **Reference data:** more').text, 'বাক্য একটি।');
 });
+
+test('sanitize: lone variables between dollar signs (seen on the phone: $g$, $n$, $N$) lose the dollar signs, prices stay', () => {
+  assert.equal(sanitizeAnswer('দ্বিগুণ হওয়ার সময়কাল ($g$): ২০ মিনিট। কতবার ($n$)? $N$ হলো চূড়ান্ত সংখ্যা।').text, 'দ্বিগুণ হওয়ার সময়কাল (g): ২০ মিনিট। কতবার (n)? N হলো চূড়ান্ত সংখ্যা।');
+  assert.equal(sanitizeAnswer('$N_0$ হলো শুরুর সংখ্যা এবং $2^n$').text, 'N₀ হলো শুরুর সংখ্যা এবং 2ⁿ');
+  assert.equal(sanitizeAnswer('It costs $5 and then $10 more.').text, 'It costs $5 and then $10 more.');
+});
+
+test('sanitize: a Markdown table is left alone for the app to draw', () => {
+  const table = '| বৈশিষ্ট্য | সিংহ |\n| :--- | :--- |\n| জগৎ | Animalia |';
+  assert.equal(sanitizeAnswer(table).text, table);
+});

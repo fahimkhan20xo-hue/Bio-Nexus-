@@ -45,6 +45,8 @@ export function stripLatex(text) {
   let t = text.replace(/\$\$([^$]{1,200}?)\$\$/g, (m, s) => (looksMath(s) ? mathToText(s) : m));
   t = t.replace(/\$([^$\n]{1,80}?)\$/g, (m, s) => (looksMath(s) ? mathToText(s) : m));
   t = t.replace(/\\\(([\s\S]{1,200}?)\\\)/g, (m, s) => mathToText(s)).replace(/\\\[([\s\S]{1,300}?)\\\]/g, (m, s) => mathToText(s));
+  // a lone variable between dollar signs, such as $g$ or $N$: the dollar signs go, the letter stays (a price like "$5" is not matched)
+  t = t.replace(/\$([A-Za-z][A-Za-z0-9]{0,9})\$/g, '$1');
   return t;
 }
 
