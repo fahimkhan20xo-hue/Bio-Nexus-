@@ -12,6 +12,13 @@ on:
         description: "Only for run-staging-ai-window: how many minutes AI stays on in staging (5 to 60)"
         type: string
         default: '20'
+      production_ai:
+        description: "Only for deploy-production: AI in production. off is the safe default, every production deploy decides again"
+        type: choice
+        default: "off"
+        options:
+          - "off"
+          - "on"
       action:
         description: "What should this run do?"
         type: choice
@@ -222,6 +229,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # 4) Production: only when you ask for it, and only after staging passed.
+  #    AI in production is OFF unless you choose production_ai = on for that run. In an "on" run the AI tests run against
+  #    production too, and if ANY step fails the last step deploys production again with AI off and checks that it is off.
   deploy-production:
     needs: deploy-staging
     if: inputs.action == 'deploy-production'
@@ -240,11 +249,22 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
-      - name: Deploy production
+      - name: Deploy production (AI off)
+        if: inputs.production_ai != 'on'
+        shell: bash
+        run: |
+          set -o pipefail
+          npx wrangler deploy 2>&1 | tee deploy.log
+      - name: Deploy production (AI ON, chosen on purpose)
+        if: inputs.production_ai == 'on'
+        shell: bash
+        run: |
+          set -o pipefail
+          npx wrangler deploy --var AI_ENABLED:true --var ALLOW_PRODUCTION_AI:yes 2>&1 | tee deploy.log
+      - name: Find the production URL
         id: deploy
         shell: bash
         run: |
-          npx wrangler deploy 2>&1 | tee deploy.log
           url="$(grep -Eo 'https://[A-Za-z0-9._-]+\.workers\.dev' deploy.log | head -1)"
           if [ -z "$url" ]; then echo "::error::Could not find the Worker URL in the deploy log."; exit 1; fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
@@ -254,16 +274,34 @@ jobs:
         run: |
           set -o pipefail
           node scripts/smoke.mjs "${{ steps.deploy.outputs.url }}" production | tee smoke.log
+      - name: AI tests on production (only in an AI-on run)
+        if: inputs.production_ai == 'on'
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/ai-smoke.mjs "${{ steps.deploy.outputs.url }}" | tee ai-smoke.log
+          node scripts/security-smoke.mjs "${{ steps.deploy.outputs.url }}" | tee security-smoke.log
+      - name: Turn production AI OFF again (runs if any step of an AI-on run failed)
+        if: failure() && inputs.production_ai == 'on'
+        shell: bash
+        run: |
+          npx wrangler deploy 2>&1 | tail -n 5
+          sleep 5
+          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "${{ steps.deploy.outputs.url }}/v1/health" | tee health-after.json
+          jq -e '.aiEnabled == false' health-after.json
+          echo "### Production AI was switched OFF again because a check failed" >> "$GITHUB_STEP_SUMMARY"
       - name: Summary
         if: always()
         shell: bash
         run: |
           {
-            echo "### Nexus API production"
+            echo "### Nexus API production (production_ai = ${{ inputs.production_ai }})"
             echo "URL: ${{ steps.deploy.outputs.url }}"
             echo '```'
             tail -n 40 smoke.log 2>/dev/null || true
             echo '```'
+            if [ -f ai-smoke.log ]; then echo '```'; tail -n 90 ai-smoke.log; echo '```'; fi
+            if [ -f security-smoke.log ]; then echo '```'; tail -n 90 security-smoke.log; echo '```'; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # 5) Replace the secrets (every installation will simply register again).
