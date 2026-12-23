@@ -32,7 +32,10 @@ test('workflow: a failing command in front of "| tee" fails the step (pipefail)'
     const lines = block.split('\n');
     lines.forEach((line, i) => {
       if (line.includes('smoke.mjs') && line.includes('| tee')) {
-        assert.match(lines[i - 1], /set -o pipefail/, `job ${name}: the smoke test line needs "set -o pipefail" right above it`);
+        // pipefail must be switched on earlier in the same step (between the step's "- " line and this line)
+        let k = i;
+        while (k > 0 && !/^      - /.test(lines[k])) k--;
+        assert.match(lines.slice(k, i).join('\n'), /set -o pipefail/, `job ${name}: "set -o pipefail" must come before the smoke test line in its step`);
       }
     });
   }
@@ -56,15 +59,12 @@ test('workflow: the unzip step cannot touch anything outside nexus-worker/', { s
 test('workflow: AI is turned on only inside the staging smoke test, and always turned off again', { skip }, () => {
   const onAt = text.indexOf('--var AI_ENABLED:true');
   assert.ok(onAt > 0, 'the smoke test must turn AI on explicitly, for that run only');
-  assert.equal(text.split('AI_ENABLED:true').length - 1, 1, 'AI is enabled in exactly one place');
+  assert.equal(text.split('AI_ENABLED:true').length - 1, 2, 'AI is switched on in exactly two places: the staging test steps and the deliberate production step');
   const offAt = text.indexOf('Turn AI OFF again (always runs)');
   assert.ok(offAt > onAt, 'the step that turns it off comes after');
   const offBlock = text.slice(offAt, offAt + 900);
   assert.match(offBlock, /if: always\(\)/, 'the turn-off step must run even when the test fails');
   assert.match(offBlock, /aiEnabled == false/, 'and it must verify that AI is really off');
-  const j = jobs();
-  assert.ok(!j['deploy-production'].includes('AI_ENABLED'), 'production never gets the AI switch');
-  assert.ok(!/ALLOW_PRODUCTION_AI/.test(text), 'nothing in the workflow can allow AI in production');
 });
 
 test('workflow: every AI test action is wrapped by the same "AI on, then always off" steps, and production has none of them', { skip }, () => {
@@ -85,8 +85,6 @@ test('workflow: every AI test action is wrapped by the same "AI on, then always 
     assert.ok(testStep > onAt && testStep < offAt, `${action}: its test must run between AI on and AI off`);
   }
   assert.match(offIf, /^always\(\)/);
-  const j = jobs();
-  assert.ok(!/ai-smoke|security-smoke|AI_ENABLED/.test(j['deploy-production']), 'production never runs the AI tests or switches AI on');
 });
 
 test('workflow: the AI window is time-boxed (clamped to 5 to 60 minutes) and cannot outlive its job step', { skip }, () => {
@@ -94,4 +92,37 @@ test('workflow: the AI window is time-boxed (clamped to 5 to 60 minutes) and can
   assert.match(text, /if \[ "\$MINUTES" -lt 5 \]; then MINUTES=5; fi/);
   assert.match(text, /timeout-minutes: 70/);
   assert.match(text, /\*\[!0-9\]\*\) MINUTES=20/, 'anything that is not a number falls back to 20 minutes');
+});
+
+test('workflow: AI in production exists only in one deliberate step, is tested, and is switched off again if any step fails', { skip }, () => {
+  const prod = jobs()['deploy-production'];
+  const steps = prod.split(/\n      - /).slice(1);
+  const revertName = 'name: Turn production AI OFF again';
+  // 1. every step that touches AI, the allow switch or the AI tests is tied to production_ai == on (the revert step has its own rule below)
+  for (const st of steps) {
+    if (st.startsWith(revertName)) continue;
+    if (/AI_ENABLED|ALLOW_PRODUCTION_AI|node scripts\/(ai|security)-smoke/.test(st)) {
+      assert.match(st, /inputs\.production_ai == 'on'/, `a production step that touches AI must require production_ai == on:\n${st.slice(0, 120)}`);
+    }
+  }
+  // 2. exactly one step turns it on, and it carries both switches
+  const onSteps = steps.filter((st) => st.includes('--var AI_ENABLED:true'));
+  assert.equal(onSteps.length, 1);
+  assert.match(onSteps[0], /--var ALLOW_PRODUCTION_AI:yes/);
+  assert.equal(text.split('ALLOW_PRODUCTION_AI:yes').length - 1, 1, 'the allow switch appears nowhere else');
+  // 3. the default path sets no variable at all
+  const offStep = steps.find((st) => st.startsWith('name: Deploy production (AI off)'));
+  assert.ok(offStep, 'there is a default deploy step');
+  assert.ok(!/--var/.test(offStep));
+  assert.match(offStep, /inputs\.production_ai != 'on'/);
+  // 4. a failed AI-on run turns AI off again and checks it
+  const revert = steps.find((st) => st.startsWith(revertName));
+  assert.ok(revert, 'there must be a step that turns production AI off again');
+  assert.match(revert, /if: failure\(\) && inputs\.production_ai == 'on'/);
+  assert.match(revert, /aiEnabled == false/);
+  assert.ok(!/--var/.test(revert), 'the revert deploys with no AI variable');
+  // 5. the AI tests really run in an AI-on run
+  assert.ok(steps.some((st) => /node scripts\/ai-smoke\.mjs/.test(st) && /node scripts\/security-smoke\.mjs/.test(st)));
+  // 6. the choice defaults to off, and only offers off and on
+  assert.match(text, /production_ai:[\s\S]{0,420}default: "off"[\s\S]{0,120}- "off"\s+- "on"/);
 });

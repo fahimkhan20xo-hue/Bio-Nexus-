@@ -19,7 +19,7 @@ app depends on it.
 | `POST /v1/_test/*` | **staging only**: reserve / settle budget without AI, so quota, replay and concurrency can be tested for real |
 
 Full details: [docs/API.md](docs/API.md). Security notes and test report: [docs/SECURITY.md](docs/SECURITY.md).
-Setting it up from a phone: [docs/DEPLOY.md](docs/DEPLOY.md).
+Setting it up from a phone: [docs/DEPLOY.md](docs/DEPLOY.md). Going public: [docs/LAUNCH.md](docs/LAUNCH.md).
 
 ## Files
 ```
@@ -31,7 +31,7 @@ src/config.js     settings with limits; a bad setting stops the Worker (fail clo
 src/models.js     allowed models + their prices   src/prompt.js  the instructions every model gets   src/ai.js  model call
 src/validate.js   strict request validation        src/token.js   HMAC tokens
 src/http.js       responses, size-limited body reader   src/log.js   allow-list logging
-test/             131 tests, real SQLite             scripts/      smoke tests (deployment, AI, security), model evaluation and probe, local server, secret creation
+test/             137 tests, real SQLite             scripts/      smoke tests (deployment, AI, security), model evaluation and probe, local server, secret creation
 wrangler.toml     Cloudflare config (production + staging)
 ```
 

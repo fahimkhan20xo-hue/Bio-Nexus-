@@ -56,7 +56,10 @@ if (!health || health.status !== 200) {
   process.exit(1);
 }
 check('health says ok:true and the right environment', health.json.ok === true && health.json.environment === mode, JSON.stringify(health.json));
-check('AI is disabled in Phase 3A', health.json.aiEnabled === false);
+const aiOn = health.json.aiEnabled === true;
+check('the AI switch is reported', typeof health.json.aiEnabled === 'boolean');
+console.log(`INFO  AI is ${aiOn ? 'ON' : 'OFF'} on this server`);
+if (mode === 'staging') check('staging has AI switched off by default', !aiOn);
 
 // 2. registration
 const installId = crypto.randomUUID();
@@ -75,7 +78,12 @@ check('quota shows only a coarse global state, no budget numbers', q.json && ['o
 
 // 4. ask: validated, but no AI yet
 const ask = await call('/v1/ask', { method: 'POST', body: { question: 'What is a cell?', lang: 'en' }, headers: signed(token) });
-check('ask answers 503 ai_disabled', ask.status === 503 && ask.json?.error?.code === 'ai_disabled', `${ask.status} ${ask.text.slice(0, 200)}`);
+if (aiOn) {
+  // a request without the consent version must be refused before anything is sent to a model
+  check('ask without the consent version answers 403 consent_required', ask.status === 403 && ask.json?.error?.code === 'consent_required' && ask.json?.error?.fallback === true, `${ask.status} ${ask.text.slice(0, 200)}`);
+} else {
+  check('ask answers 503 ai_disabled', ask.status === 503 && ask.json?.error?.code === 'ai_disabled', `${ask.status} ${ask.text.slice(0, 200)}`);
+}
 
 // 5. things that must be refused
 check('no token is 401', (await call('/v1/quota')).status === 401);

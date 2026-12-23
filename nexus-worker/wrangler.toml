@@ -12,10 +12,11 @@ enabled = true
 
 [vars]
 ENVIRONMENT = "production"
-AI_ENABLED = "false"                  # stays false in Phase 3A: there is no AI code yet
+AI_ENABLED = "false"                  # the safe default. A production deploy turns AI on only when you choose production_ai = on
 # AI_MODEL / AI_VARIANT default to the chosen Gemma 4 + kwargs_off. CONSENT_VERSION defaults to "1".
-# AI stays OFF until you switch it on: in staging only through the run-ai-smoke-staging action. Production needs
-# ALLOW_PRODUCTION_AI = "yes" as well, and has no AI binding.
+# AI stays OFF until you switch it on. Staging: through the run-ai-smoke-staging / run-security-smoke-staging / run-staging-ai-window
+# actions only. Production: only through the deploy-production action with production_ai = on, which sets AI_ENABLED and
+# ALLOW_PRODUCTION_AI for that deployment. The binding below does nothing while both switches are off.
 # Everything below is optional: the defaults are written in src/config.js. Uncomment to change.
 # FREE_DAILY_PER_INSTALL = "15"
 # GLOBAL_DAILY_BUDGET_UNITS = "9000"   # Workers AI neurons per day we allow ourselves (free allowance: 10000)
@@ -28,6 +29,9 @@ class_name = "QuotaDO"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["QuotaDO"]
+
+[ai]
+binding = "AI"
 
 # ---------------- staging: a separate Worker with its own storage and its own secrets ----------------
 [env.staging]
@@ -49,6 +53,6 @@ class_name = "QuotaDO"
 tag = "v1"
 new_sqlite_classes = ["QuotaDO"]
 
-# The AI binding exists in staging ONLY (for the model evaluation). Production has none, so it cannot call a model at all.
+# The AI binding in staging (for the evaluation, the probe and the AI tests).
 [env.staging.ai]
 binding = "AI"

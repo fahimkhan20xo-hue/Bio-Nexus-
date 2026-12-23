@@ -7,6 +7,7 @@ import { makeEnv } from '../test/helpers.js';
 const port = Number(process.env.PORT || 8788);
 const env = makeEnv({ ENVIRONMENT: process.env.ENVIRONMENT || 'staging' });
 if (process.env.AI_ENABLED === 'true') env.AI_ENABLED = 'true';
+if (process.env.ALLOW_PRODUCTION_AI) env.ALLOW_PRODUCTION_AI = process.env.ALLOW_PRODUCTION_AI;
 if (process.env.FAKE_AI) {
   // a stand-in model, only for testing the scripts on a computer. Modes: ok | empty | fail | leak | hacked
   env.REG_PER_IP_DAY = '1000';

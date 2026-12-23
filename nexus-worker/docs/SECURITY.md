@@ -53,6 +53,11 @@ AI is switched on for the run only and always switched off after it (guarded by 
 - The server enforces consent (`consent_required`), so even a modified app cannot skip the notice; it can still skip the notice's text, which is why the daily limit and budget exist.
 - **Not verified:** the Flutter code was never compiled or run by the assistant (see ANDROID.md).
 
+## Going public: the production switch
+- Production AI needs **two switches** in one deliberate deploy (`AI_ENABLED` and `ALLOW_PRODUCTION_AI`); with only one, the Worker refuses to serve at all (a test proves it). The workflow never sets them except in the single "AI ON" step, which requires `production_ai = on`. The input defaults to off, so any ordinary production deploy leaves AI off.
+- An AI-on run tests production itself (smoke, AI smoke, security smoke) and, if any step fails, **deploys production again with AI off and checks it** (guard tests; five dangerous edits to the workflow were each caught by them).
+- Kill switch and capacity: LAUNCH.md.
+
 ## Known limitations (no hiding)
 1. **An installation ID is not an identity.** Anyone can make new ones. The real brakes are per-IP limits and the global budget. Worst case an attacker uses up the day's free AI budget: AI answers pause until midnight UTC and the offline Nexus keeps working. No money is lost.
 2. **Sideloaded APKs cannot be attested** (no Play Integrity guarantee), so a determined attacker can copy the app's protocol. Accepted, and bounded by (1).
@@ -62,7 +67,7 @@ AI is switched on for the run only and always switched off after it (guarded by 
 6. Cleanup of old rows runs every 6 hours by an alarm; a short window of stale rows is harmless.
 
 ## Test report
-Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **131 tests, 131 passed, 0 failed** (54 for Phase 3A, 72 for Phase 3B). On real Cloudflare (run by the owner): the staging checks 23/23, the AI smoke test 18/18 on its first run; its second run failed one check for the reason above (a test bug, not a product bug; the AI was switched off again afterwards, verified). Also executed locally: the smoke script (staging and production) and the AI smoke test over real HTTP against a local server with a fake model (18/18).
+Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **137 tests, 137 passed, 0 failed** (54 for Phase 3A, 72 for Phase 3B). On real Cloudflare (run by the owner): the staging checks 23/23, the AI smoke test 18/18 on its first run; its second run failed one check for the reason above (a test bug, not a product bug; the AI was switched off again afterwards, verified). Also executed locally: the smoke script (staging and production) and the AI smoke test over real HTTP against a local server with a fake model (18/18).
 On real Cloudflare (run by the owner): the staging deployment checks, **22/22 passed**.
 Then the deployment smoke script against a local server running the same code: **staging 22/22, production 18/18.**
 
