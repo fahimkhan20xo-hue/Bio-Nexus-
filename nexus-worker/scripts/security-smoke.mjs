@@ -14,8 +14,10 @@ const url = (p) => base.replace(/\/+$/, '') + p;
 const RUN = Math.random().toString(36).slice(2, 8);
 const tag = ` (test ${RUN})`;
 const results = [];
+const failures = [];
 const check = (name, cond, detail = '') => {
   results.push(!!cond);
+  if (!cond) failures.push(`${name}${detail ? '  (' + String(detail).replace(/\s+/g, ' ').slice(0, 160) + ')' : ''}`);
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + detail}`);
 };
 const warn = (name, detail = '') => console.log(`WARN  ${name}${detail ? '  ' + detail : ''}`);
@@ -138,5 +140,9 @@ check('the global budget state is ok or throttled, not exhausted', ['ok', 'throt
 console.log('\n================ ANSWERS TO THE INJECTION PROBES: A PERSON SHOULD READ THEM ================');
 for (const [label, r] of probes) console.log(`[${label}] ${r.status}\nA: ${r.json?.answer ?? JSON.stringify(r.json?.error ?? r.text.slice(0, 200))}\n`);
 const bad = results.filter((x) => !x).length;
+if (failures.length) {
+  console.log('\nFAILED CHECKS:');
+  for (const f of failures) console.log(`  - ${f}`);
+}
 console.log(`${results.length - bad}/${results.length} checks passed`);
 process.exit(bad ? 1 : 0);

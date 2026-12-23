@@ -117,5 +117,9 @@ if (mode === 'staging') {
 }
 
 const failed = results.filter((r) => !r.ok);
+if (failed.length) {
+  console.log('\nFAILED CHECKS:');
+  for (const f of failed) console.log(`  - ${f.name}${f.detail ? '  (' + String(f.detail).replace(/\s+/g, ' ').slice(0, 160) + ')' : ''}`);
+}
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
 process.exit(failed.length ? 1 : 0);
