@@ -180,9 +180,8 @@ jobs:
         shell: bash
         run: |
           npx wrangler deploy --env staging 2>&1 | tail -n 5
-          sleep 5
-          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "${{ steps.deploy.outputs.url }}/v1/health" | tee health-after.json
-          jq -e '.aiEnabled == false' health-after.json
+          # one look right after a deploy proves nothing (old and new version both answer for a while): wait for "off" several times in a row
+          bash scripts/wait-ai-off.sh "${{ steps.deploy.outputs.url }}" "--env staging"
       - name: Run the evaluation or the probe (staging only, temporary key)
         if: steps.cf.outputs.ready == 'true' && (inputs.action == 'run-eval-staging' || inputs.action == 'run-probe-staging')
         shell: bash
@@ -285,11 +284,9 @@ jobs:
         if: failure() && inputs.production_ai == 'on'
         shell: bash
         run: |
+          echo "### Production AI is being switched OFF again because a step failed" >> "$GITHUB_STEP_SUMMARY"
           npx wrangler deploy 2>&1 | tail -n 5
-          sleep 5
-          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "${{ steps.deploy.outputs.url }}/v1/health" | tee health-after.json
-          jq -e '.aiEnabled == false' health-after.json
-          echo "### Production AI was switched OFF again because a check failed" >> "$GITHUB_STEP_SUMMARY"
+          bash scripts/wait-ai-off.sh "${{ steps.deploy.outputs.url }}" ""
       - name: Summary
         if: always()
         shell: bash
