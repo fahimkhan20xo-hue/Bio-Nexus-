@@ -64,7 +64,7 @@ test('workflow: AI is turned on only inside the staging smoke test, and always t
   assert.ok(offAt > onAt, 'the step that turns it off comes after');
   const offBlock = text.slice(offAt, offAt + 900);
   assert.match(offBlock, /if: always\(\)/, 'the turn-off step must run even when the test fails');
-  assert.match(offBlock, /aiEnabled == false/, 'and it must verify that AI is really off');
+  assert.match(offBlock, /bash scripts\/wait-ai-off\.sh/, 'and it must wait until AI is confirmed off, several looks in a row');
 });
 
 test('workflow: every AI test action is wrapped by the same "AI on, then always off" steps, and production has none of them', { skip }, () => {
@@ -119,7 +119,7 @@ test('workflow: AI in production exists only in one deliberate step, is tested, 
   const revert = steps.find((st) => st.startsWith(revertName));
   assert.ok(revert, 'there must be a step that turns production AI off again');
   assert.match(revert, /if: failure\(\) && inputs\.production_ai == 'on'/);
-  assert.match(revert, /aiEnabled == false/);
+  assert.match(revert, /bash scripts\/wait-ai-off\.sh/);
   assert.ok(!/--var/.test(revert), 'the revert deploys with no AI variable');
   // 5. the AI tests really run in an AI-on run
   assert.ok(steps.some((st) => /node scripts\/ai-smoke\.mjs/.test(st) && /node scripts\/security-smoke\.mjs/.test(st)));

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+process.env.AI_STATE_INTERVAL_MS = '20'; // the real runs look 8 times, 1 s apart; the unit tests do not need to wait
+process.env.AI_STATE_NEED = '4';
+
 // The deployment smoke scripts are code too. They run against a local server with a fake model, TWICE in a row.
 // The first real run on Cloudflare found that a fixed question is answered from the (shared, 7-day) cache on the second run,
 // which broke a check that expected a fresh model call. Running them twice keeps that from coming back.

@@ -1,6 +1,8 @@
 // Contract test against a RUNNING Nexus API (the deployed Worker in CI, or the local server).
 //   node scripts/smoke.mjs <baseUrl> <staging|production>
 // Exit code 1 if anything is wrong, with a clear list of what failed.
+import { waitForAiState } from './ai-state.mjs';
+
 const [base, mode = 'staging'] = process.argv.slice(2);
 if (!base) {
   console.error('usage: node scripts/smoke.mjs <baseUrl> <staging|production>');
@@ -57,6 +59,8 @@ if (!health || health.status !== 200) {
 }
 check('health says ok:true and the right environment', health.json.ok === true && health.json.environment === mode, JSON.stringify(health.json));
 const aiOn = health.json.aiEnabled === true;
+const stable = await waitForAiState(base, aiOn);
+check(`the server gives the same AI answer on ${stable.need} looks in a row (no second version still answering)`, stable.ok, `flipped ${stable.flips} times in ${Math.round(stable.waitedMs / 1000)}s; last: ${stable.lastBody || ''}`);
 check('the AI switch is reported', typeof health.json.aiEnabled === 'boolean');
 console.log(`INFO  AI is ${aiOn ? 'ON' : 'OFF'} on this server`);
 if (mode === 'staging') check('staging has AI switched off by default', !aiOn);

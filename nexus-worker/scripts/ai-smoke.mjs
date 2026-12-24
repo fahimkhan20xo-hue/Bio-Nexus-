@@ -1,3 +1,5 @@
+import { waitForAiState } from './ai-state.mjs';
+
 // End-to-end test of the PUBLIC AI route on a running Nexus API with AI switched on (staging only, about 8 model calls).
 //   node scripts/ai-smoke.mjs <baseUrl>
 // It checks consent, the answer, cleaning, the cache, the daily counter and the fallback signals, and it PRINTS the
@@ -38,9 +40,14 @@ async function call(path, { method = 'GET', body, token } = {}) {
   return { status: res.status, json, text };
 }
 
-const health = await call('/v1/health');
-check('AI is switched on for this test', health.status === 200 && health.json?.aiEnabled === true, health.text.slice(0, 160));
-if (!(health.json?.aiEnabled === true)) process.exit(1);
+// one look proves nothing right after a deploy (old and new version can both answer): wait for the same answer several times in a row
+const settled = await waitForAiState(base, true);
+check(`AI is switched on, and the server says so ${settled.need} looks in a row`, settled.ok, `after ${Math.round(settled.waitedMs / 1000)}s, answer flipped ${settled.flips} times; last: ${settled.lastBody || ''}`);
+if (!settled.ok) {
+  console.log(`\nFAILED CHECKS:\n  - ${failures.join('\n  - ')}\n\n${results.filter(Boolean).length}/${results.length} checks passed`);
+  process.exit(1);
+}
+console.log(`INFO  stable after ${Math.round(settled.waitedMs / 1000)}s (the answer flipped ${settled.flips} times on the way)`);
 
 const consent = await call('/v1/consent');
 check('consent text has a version and both languages', consent.status === 200 && consent.json?.version && consent.json?.text?.en?.body && consent.json?.text?.bn?.body, consent.text.slice(0, 120));

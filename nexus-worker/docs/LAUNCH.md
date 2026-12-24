@@ -25,6 +25,10 @@ A deploy-production run with production_ai = off (or any later normal deploy) le
 ## Gate 4: the app
 Upload the new `lib/nexus_ai.dart` (its first line `kNexusApi` now points at production). Upload it **only after Gate 2 shows the production URL**; if the URL is different from the one in the file, tell the assistant. Then build and release as usual. Until the app points at production, nobody can reach production AI. The app shows the AI only when the server says it is on, so an old app simply keeps working offline.
 
+## After a deploy, two versions can answer for a while (found on the real runs)
+On the first real AI test runs, the same run saw "AI is on" on one look and `ai_disabled` on the next, and a look five seconds after an AI-off deploy still said "on". For a short time after a deploy both the old and the new version answered. So the scripts never trust one look: `smoke`, `ai-smoke` and `security-smoke` wait until the server gives the **same AI answer on 8 looks in a row** (and print how many times it flipped), and `wait-ai-off.sh` needs **8 "off" looks in a row**, deploys once more after 40 s if needed, and fails loudly after 120 s. A launch run that cannot get a steady answer fails, and a failed launch run turns AI off again.
+The cause is the deploy behaviour of the platform as observed, not something this repository can prove from here. The `INFO stable after Ns (the answer flipped N times)` line in every AI test log is the evidence to watch.
+
 ## Switch AI off (kill switch)
 Run `deploy-production` with **production_ai = off**. About a minute later the server answers `ai_disabled`; every app falls back to the offline Nexus at once (and hides the AI after at most 10 minutes). Nothing is lost: chats are on the phones.
 

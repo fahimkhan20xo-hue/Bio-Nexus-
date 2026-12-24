@@ -1,3 +1,5 @@
+import { waitForAiState } from './ai-state.mjs';
+
 // Security checks of the PUBLIC AI route on a running Nexus API with AI switched on (staging only, about 6 model calls).
 //   node scripts/security-smoke.mjs <baseUrl>
 // Real concurrency, the daily cap (using the cache, so it costs one model call), replay, clock skew, size limits,
@@ -40,9 +42,13 @@ async function call(path, { method = 'GET', body, token, rid, ts, rawBody } = {}
 }
 const newInstall = async () => (await call('/v1/register', { method: 'POST', body: { installId: crypto.randomUUID(), app: { version: 'security-smoke', build: 0 } } })).json?.token;
 
-const health = await call('/v1/health');
-check('AI is switched on for this test', health.json?.aiEnabled === true, health.text.slice(0, 160));
-if (health.json?.aiEnabled !== true) process.exit(1);
+const settled = await waitForAiState(base, true);
+check(`AI is switched on, and the server says so ${settled.need} looks in a row`, settled.ok, `after ${Math.round(settled.waitedMs / 1000)}s, answer flipped ${settled.flips} times; last: ${settled.lastBody || ''}`);
+if (!settled.ok) {
+  console.log(`\nFAILED CHECKS:\n  - ${failures.join('\n  - ')}\n\n${results.filter(Boolean).length}/${results.length} checks passed`);
+  process.exit(1);
+}
+console.log(`INFO  stable after ${Math.round(settled.waitedMs / 1000)}s (the answer flipped ${settled.flips} times on the way)`);
 const version = (await call('/v1/consent')).json?.version;
 const askAs = (token, body, opts = {}) => call('/v1/ask', { method: 'POST', token, body: { consentVersion: version, ...body }, ...opts });
 const passedAdmission = (s) => [200, 502, 504].includes(s);

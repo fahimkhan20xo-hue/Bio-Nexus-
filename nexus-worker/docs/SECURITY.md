@@ -67,7 +67,7 @@ AI is switched on for the run only and always switched off after it (guarded by 
 6. Cleanup of old rows runs every 6 hours by an alarm; a short window of stale rows is harmless.
 
 ## Test report
-Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **137 tests, 137 passed, 0 failed** (54 for Phase 3A, 72 for Phase 3B). On real Cloudflare (run by the owner): the staging checks 23/23, the AI smoke test 18/18 on its first run; its second run failed one check for the reason above (a test bug, not a product bug; the AI was switched off again afterwards, verified). Also executed locally: the smoke script (staging and production) and the AI smoke test over real HTTP against a local server with a fake model (18/18).
+Run: Node v22.23.4, real SQLite (`node:sqlite`), the real Worker code, in the build sandbox. **147 tests, 147 passed, 0 failed** (54 for Phase 3A, 72 for Phase 3B). On real Cloudflare (run by the owner): the staging checks 23/23, the AI smoke test 18/18 on its first run; its second run failed one check for the reason above (a test bug, not a product bug; the AI was switched off again afterwards, verified). Also executed locally: the smoke script (staging and production) and the AI smoke test over real HTTP against a local server with a fake model (18/18).
 On real Cloudflare (run by the owner): the staging deployment checks, **22/22 passed**.
 Then the deployment smoke script against a local server running the same code: **staging 22/22, production 18/18.**
 
