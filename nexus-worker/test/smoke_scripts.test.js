@@ -132,3 +132,44 @@ test('production with AI on but WITHOUT the second switch does not serve at all 
     sv.stop();
   }
 });
+
+test('a failed status check shows the real HTTP status and whether our Worker produced it (found on the first production run)', async () => {
+  const upstream = await startServer({ ENVIRONMENT: 'production' });
+  // a stand-in for "something in front of the Worker": it answers 403 to any text/plain request and passes the rest through
+  const http = await import('node:http');
+  const front = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    if ((req.headers['content-type'] || '').startsWith('text/plain')) {
+      res.writeHead(403, { 'content-type': 'text/html', server: 'cloudflare', 'cf-ray': 'test-ray' });
+      return res.end('<html>blocked</html>');
+    }
+    const r = await fetch(`http://127.0.0.1:${upstream.port}${req.url}`, {
+      method: req.method,
+      headers: Object.fromEntries(Object.entries(req.headers).filter(([k]) => !['host', 'connection', 'content-length'].includes(k))),
+      body: chunks.length && req.method !== 'GET' ? Buffer.concat(chunks) : undefined,
+    });
+    res.writeHead(r.status, Object.fromEntries(r.headers));
+    res.end(Buffer.from(await r.arrayBuffer()));
+  });
+  await new Promise((resolve) => front.listen(0, '127.0.0.1', resolve));
+  try {
+    // async on purpose: the stand-in lives in this process, so a blocking spawn would starve it
+    const r = await new Promise((resolve) => {
+      const child = spawn(process.execPath, ['scripts/smoke.mjs', `http://127.0.0.1:${front.address().port}`, 'production'], { cwd });
+      let out = '';
+      child.stdout.on('data', (d) => (out += d));
+      child.stderr.on('data', (d) => (out += d));
+      child.on('exit', (code) => resolve({ status: code, stdout: out }));
+    });
+    assert.equal(r.status, 1, r.stdout.slice(-600));
+    assert.match(r.stdout, /FAILED CHECKS/);
+    assert.match(r.stdout, /wrong content type is 415/);
+    assert.match(r.stdout, /HTTP 403/, 'the real status must be shown');
+    assert.match(r.stdout, /no x-error-code header, so possibly NOT our Worker/, 'and that it did not come from our code');
+    assert.match(r.stdout, /cf-ray: test-ray/);
+  } finally {
+    front.close();
+    upstream.stop();
+  }
+});

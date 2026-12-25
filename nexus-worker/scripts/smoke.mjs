@@ -10,9 +10,18 @@ if (!base) {
 }
 const url = (p) => base.replace(/\/+$/, '') + p;
 const results = [];
+// The last answer we got. A failed check that gave no detail of its own shows it: the real HTTP status, whether OUR Worker
+// produced the answer (our error answers carry an x-error-code header) or something in front of it did, and the start of the body.
+let last = null;
+function describeLast() {
+  if (!last) return '';
+  const own = last.errorCode ? `our Worker answered with error code ${last.errorCode}` : 'no x-error-code header, so possibly NOT our Worker';
+  return `${last.method} ${last.path} -> HTTP ${last.status}; ${own}; server: ${last.server || '-'}; cf-ray: ${last.ray || '-'}; body: ${last.body}`;
+}
 function check(name, cond, detail = '') {
-  results.push({ name, ok: !!cond, detail });
-  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + detail}`);
+  const shown = cond ? '' : detail || describeLast();
+  results.push({ name, ok: !!cond, detail: shown });
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + shown}`);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -32,6 +41,15 @@ async function call(path, { method = 'GET', body, headers = {}, raw, contentType
   } catch {
     // not JSON
   }
+  last = {
+    method,
+    path,
+    status: res.status,
+    errorCode: res.headers.get('x-error-code'),
+    server: res.headers.get('server'),
+    ray: res.headers.get('cf-ray'),
+    body: text.replace(/\s+/g, ' ').slice(0, 140),
+  };
   return { status: res.status, json, headers: res.headers, text };
 }
 
