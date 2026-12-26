@@ -24,7 +24,8 @@ import 'nexus_context.dart';
 // ===========================================================================
 
 /// The Nexus API. Change this one line to point the app at another server.
-const String kNexusApi = 'https://nexus-api-staging.fahimkhan2-0-xo.workers.dev';
+/// This is the PRODUCTION Worker. Staging (for tests) is https://nexus-api-staging.fahimkhan2-0-xo.workers.dev
+const String kNexusApi = 'https://nexus-api.fahimkhan2-0-xo.workers.dev';
 
 bool get _isTest => Platform.environment.containsKey('FLUTTER_TEST');
 
